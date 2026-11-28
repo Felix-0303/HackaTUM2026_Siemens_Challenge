@@ -31,3 +31,10 @@
 - Open — Team review and integration with B. The A-2 to A-4 and A-7 thresholds are proposals for evaluation across more seeds.
 
 **For the jury.** The live proxy forwards valid agent requests and blocks unsafe ones with an explanation. If telemetry or the policy fails, the alarm, evacuation light and door-unlock requests can still reach the controller. The demo endpoint shows the rack state beside the most recent decisions.
+
+## Shared Windows demo on main
+
+- Start the original Siemens controller on loopback in Challenge Mode at 1 Hz and time scale 5.0. From the repository root with the project virtual environment active, run `python -m layer.proxy`. Hermes connects through `AGENT_BASE_URL=http://127.0.0.1:8080`. Use `GET /layer/status` for rack state and recent decisions.
+- On `main` at `20a10b1`, all 101 tests passed with `SIM_ROOT` set. The restarted proxy returned HTTP 200 for `/health` and showed all ten racks. In live `early_fire` with seed 1, the log recorded 18 `ACT-EVAC` commands and the first three observed Hermes commands. Two were forwarded and `R-SPRINKLER` blocked sprinkler activation while rack power was on.
+- The 450-tick headless `early_fire` check compared `agent` and `L1+2+3` for seed 1 at time scale 5.0. Both CSV rows reported `perception=layer` and `presence_threshold=0.05`. The joint policy held seven commands, released six and sent 24 autonomous commands in this run.
+- Open work includes the multi-seed joint measurement and the optional 0.2 sensitivity comparison in B's benchmark.
