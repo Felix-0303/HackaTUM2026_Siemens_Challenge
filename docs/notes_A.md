@@ -38,3 +38,57 @@
 - On `main` at `20a10b1`, all 101 tests passed with `SIM_ROOT` set. The restarted proxy returned HTTP 200 for `/health` and showed all ten racks. In live `early_fire` with seed 1, the log recorded 18 `ACT-EVAC` commands and the first three observed Hermes commands. Two were forwarded and `R-SPRINKLER` blocked sprinkler activation while rack power was on.
 - The 450-tick headless `early_fire` check compared `agent` and `L1+2+3` for seed 1 at time scale 5.0. Both CSV rows reported `perception=layer` and `presence_threshold=0.05`. The joint policy held seven commands, released six and sent 24 autonomous commands in this run.
 - Open work includes the multi-seed joint measurement and the optional 0.2 sensitivity comparison in B's benchmark.
+
+### Jury rehearsal
+
+1. Check `GET /health` on port 8080 and open `GET /layer/status`. The snapshot should be available and show ten racks.
+2. Start `early_fire` on the Siemens controller with seed 1 and 450 ticks via `POST /run/start` on port 6060. Run `hermes_agent.py --once` from the original Hermes directory using the project Python and the proxy base URL above. Show the latest decisions in `/layer/status` and use `logs/decisions.jsonl` for earlier entries.
+3. Show how an evacuation follows from a rack state and how a held command can be released after the conditions become safe. This rehearsal recorded 20 `ACT-EVAC` commands and two Hermes commands held with `R-GAS` and subsequently released with `HOLD-RELEASE`.
+4. Use this PowerShell probe from the repository root for a direct demonstration of `R-SPRINKLER`. It selects a rack where power is still on and submits through the same agent-facing proxy.
+
+```powershell
+$proxy = 'http://127.0.0.1:8080'
+$status = Invoke-RestMethod "$proxy/layer/status" -TimeoutSec 2
+if (-not $status.available) { throw 'Proxy snapshot unavailable' }
+$rack = $status.racks.PSObject.Properties.Value |
+    Sort-Object rack_id -Descending |
+    Where-Object { $null -ne $_.effective.power_breaker -and $_.effective.power_breaker -lt 0.5 } |
+    Select-Object -First 1
+if (-not $rack) { throw 'No powered rack is available for the demo probe' }
+
+$prefix = 'CONTROLLER_AUTH_TOKEN='
+$line = [IO.File]::ReadAllLines((Resolve-Path '.env').Path) |
+    Where-Object { $_.StartsWith($prefix) } | Select-Object -First 1
+if (-not $line) { throw 'Controller access is missing from .env' }
+$name = "rack$($rack.rack_id)-sprinkler"
+$command = @{
+    Uri = "$proxy/actuator/$name/command"
+    Method = 'Post'
+    Headers = @{ Authorization = 'Bearer ' + $line.Substring($prefix.Length) }
+    ContentType = 'application/json'
+    Body = '{"value":1}'
+    TimeoutSec = 2
+}
+$sentAt = [DateTimeOffset]::UtcNow
+$result = Invoke-RestMethod @command
+if ($result.status -ne 'blocked') { throw 'Unexpected result from the sprinkler probe' }
+$decision = (Invoke-RestMethod "$proxy/layer/status" -TimeoutSec 2).recent_decisions |
+    Where-Object {
+        $_.command.name -eq $name -and $_.rule_id -eq 'R-SPRINKLER' -and
+        [DateTimeOffset]::Parse($_.timestamp) -ge $sentAt
+    } | Select-Object -Last 1
+if (-not $decision) { throw 'Missing R-SPRINKLER decision for the probe' }
+$decision | Select-Object tick, action, rule_id, reason
+```
+
+The presenter probe received HTTP 200 with `status=blocked`, and the latest decision reported `R-SPRINKLER`. Label it as a presenter command during the demo.
+
+### Measure on the same Windows checkout
+
+Run the development benchmark with the Siemens simulator available through `SIM_ROOT`. Set `RESULTS_DIR` to a fresh output directory when saving a separate run.
+
+```powershell
+.\.venv\Scripts\python.exe bench/run.py --seeds 1-20 --variants "agent,L1+2+3" --ticks 450 --scale 5.0
+```
+
+Check that the CSV has 120 rows per variant across the six standard scenarios, with `perception=layer` and `presence_threshold=0.05` in both variants. The live demo and the headless run both use `RackPerception` and `SafetyPolicy` from the joint checkout. Seeds 101–120 are reserved for the final comparison.
