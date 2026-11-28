@@ -13,6 +13,7 @@ from .perception_config import (
     FIRE_TEMPERATURE,
     PRESENCE_HOLD_TICKS,
     PRESENCE_THRESHOLD,
+    SPATIAL_NEIGHBOR_RADIUS,
     WARNING_GAS_AGENT,
     WARNING_TEMPERATURE,
 )
@@ -72,6 +73,39 @@ def prioritized_racks(racks: Mapping[int, RackState]) -> list[int]:
     return [rack.rack_id for rack in sorted(
         hazards, key=lambda rack: (not rack.person_possible, rack.hazard != "fire", rack.rack_id),
     )]
+
+
+def spatial_evacuation_scope(racks: Mapping[int, RackState]) -> set[int] | None:
+    """Return a target set for the simulator's linear rack row, or keep room-wide action."""
+    if set(racks) != set(RACK_IDS) or any(not rack.data_ok for rack in racks.values()):
+        return None
+    fires = [rack.rack_id for rack in racks.values() if rack.hazard == "fire"]
+    if len(fires) != 1:
+        return None
+
+    neighbors = {rack_id for rack_id in RACK_IDS if abs(rack_id - fires[0]) <= SPATIAL_NEIGHBOR_RADIUS}
+    hazards = {rack.rack_id for rack in racks.values() if rack.hazard != "none"}
+    if (hazards & neighbors) - {fires[0]}:
+        return None
+
+    for rack in racks.values():
+        if not rack.person_possible or rack.rack_id in neighbors:
+            continue
+        if "door_lock" not in rack.effective or rack.effective["door_lock"] >= 0.5:
+            return None
+        left = {rack_id for rack_id in RACK_IDS if rack_id < rack.rack_id}
+        right = {rack_id for rack_id in RACK_IDS if rack_id > rack.rack_id}
+        if hazards & left and hazards & right:
+            return None
+    return hazards | neighbors
+
+
+def spatial_evacuation_actions(racks, actions):
+    scope = spatial_evacuation_scope(racks)
+    if scope is None:
+        return actions
+    return [(command, decision) for command, decision in actions
+            if decision.rule_id != "ACT-EVAC" or command.rack_id in scope]
 
 
 class RackPerception:
