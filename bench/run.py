@@ -12,7 +12,9 @@ Seeds 1-20 are for development, 101-120 for the final check only (needs --final)
 """
 import argparse
 import csv
+import functools
 import os
+import subprocess
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -47,18 +49,39 @@ class Job(NamedTuple):
     presence_threshold: float
 
 
-def make_perception(presence_threshold: float) -> tuple[Any, str]:
-    """A's RackPerception if it exists, else the stub with the given presence threshold."""
-    stub_settings = load_config()["stub_perception"]
+@functools.cache
+def code_version() -> str:
+    """Short commit of the measured code, '-dirty' if tracked files differ from it."""
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
+
     try:
+        commit = git("rev-parse", "--short", "HEAD")
+        dirty = bool(git("status", "--porcelain", "--untracked-files=no"))
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+    return f"{commit}-dirty" if dirty else commit
+
+
+def make_perception(presence_threshold: float) -> tuple[Any, str, float]:
+    """(perception, name, effective presence threshold).
+
+    A's RackPerception if it exists, else the stub with the given threshold.
+    A's class reads its threshold from layer/perception_config.py; a different request fails.
+    """
+    try:
+        from layer import perception_config
         from layer.perception import RackPerception
     except ModuleNotFoundError as error:
-        if error.name != "layer.perception":
+        if error.name not in ("layer.perception", "layer.perception_config"):
             raise
-        return StubPerception({**stub_settings, "presence_threshold": presence_threshold}), "stub"
-    if presence_threshold != stub_settings["presence_threshold"]:
-        raise SystemExit("--presence only works with the stub; A's RackPerception has its own setting")
-    return RackPerception(), "layer"
+        settings = {**load_config()["stub_perception"], "presence_threshold": presence_threshold}
+        return StubPerception(settings), "stub", presence_threshold
+    effective = perception_config.PRESENCE_THRESHOLD
+    if presence_threshold != effective:
+        raise SystemExit(f"--presence {presence_threshold} differs from A's PRESENCE_THRESHOLD {effective}; "
+                         "change it in layer/perception_config.py together with A")
+    return RackPerception(), "layer", effective
 
 
 def changes_value(plant, command: Command) -> bool:
@@ -101,7 +124,8 @@ def run_episode(job: Job) -> dict[str, Any]:
 
     plant = sim.make_controller()
     plant.start_episode(scenario=job.scenario, seed=job.seed, duration_ticks=job.ticks)
-    perception, perception_name = make_perception(job.presence_threshold)
+    perception, perception_name, effective_threshold = make_perception(job.presence_threshold)
+    job = job._replace(presence_threshold=effective_threshold)  # the CSV shows the value actually used
     policy = SafetyPolicy(levels=VARIANTS[job.variant])
     tally = dict.fromkeys(("agent_changes", "blocked", "held", "own_sent", "released", "alarm_rack_ticks"), 0)
     first_fatal, next_rack, pending = None, 0, None
@@ -170,7 +194,7 @@ def main(argv: list[str]) -> list[dict[str, Any]]:
             for v in variants for s in args.scenarios.split(",") for seed in seeds]
     started = time.time()
     with ProcessPoolExecutor() as pool:
-        rows = list(pool.map(run_episode, jobs, chunksize=2))
+        rows = [{**row, "commit": code_version()} for row in pool.map(run_episode, jobs, chunksize=2)]
     RESULTS.mkdir(parents=True, exist_ok=True)
     scenarios = "" if args.scenarios == DEFAULT_SCENARIOS else "_" + args.scenarios.replace(",", "+")
     target = RESULTS / (f"run_{'+'.join(variants)}_scale{args.scale}_ticks{args.ticks}"

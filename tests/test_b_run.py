@@ -3,6 +3,32 @@ import pytest
 from bench.metrics import alarm_rack_ticks, intervention_rate, parse_seeds
 
 
+def test_runner_uses_a_perception_and_reports_its_effective_threshold():
+    from bench.run import make_perception
+    from layer import perception_config
+    from layer.perception import RackPerception
+
+    perception, name, threshold = make_perception(perception_config.PRESENCE_THRESHOLD)
+
+    assert isinstance(perception, RackPerception)
+    assert (name, threshold) == ("layer", perception_config.PRESENCE_THRESHOLD)
+
+
+def test_code_version_names_a_commit():
+    from bench.run import code_version
+
+    assert code_version() != "unknown"
+    assert len(code_version().removesuffix("-dirty")) >= 7
+
+
+def test_runner_refuses_a_threshold_that_a_perception_would_ignore():
+    from bench.run import make_perception
+    from layer import perception_config
+
+    with pytest.raises(SystemExit):
+        make_perception(perception_config.PRESENCE_THRESHOLD + 0.1)
+
+
 def test_parse_seeds_accepts_ranges_and_lists():
     assert parse_seeds("1-3") == (1, 2, 3)
     assert parse_seeds("4,7") == (4, 7)
