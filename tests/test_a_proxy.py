@@ -357,3 +357,114 @@ def test_demo_status_shows_racks_judgments_and_expired_snapshot(tmp_path, monkey
             "/actuator/rack2-hvac/command", json={"value": 1},
             headers={"Authorization": "Bearer test-only"},
         ).json["status"] == "blocked"
+
+
+def test_sprinkler_requires_fresh_isolation_and_stops_when_sensors_disagree(tmp_path):
+    plant = Flask("plant")
+    state = {"tick": 10, "water": 0, "top": 0.1, "bottom": 0.12, "quality": "good"}
+    sent = []
+
+    @plant.get("/simulation/clock")
+    def clock():
+        return {"ticks": state["tick"]}
+
+    @plant.get("/sensors/readings")
+    def sensors():
+        readings = {
+            f"rack2-{position}-{kind}": value
+            for position in ("top", "bottom")
+            for kind, value in {"temperature": 25, "smoke": 0, "co2": 500, "proximity": 0,
+                                "power": state[position]}.items()
+        }
+        quality = {name: {"status": "good"} for name in readings}
+        quality["rack2-bottom-power"]["status"] = state["quality"]
+        return {"readings": readings, "quality": quality}
+
+    @plant.get("/actuators")
+    def actuators():
+        values = {"power_breaker": 1, "sprinkler": state["water"]}
+        return {"details": {f"rack2-{kind}": {"commanded": values.get(kind, 0),
+                                             "effective": values.get(kind, 0)}
+                            for kind in ACTUATOR_TYPES}}
+
+    @plant.post("/actuator/<name>/command")
+    def command(name):
+        value = request.json["value"]
+        sent.append((name, value))
+        if name == "rack2-sprinkler":
+            state["water"] = value
+        return {"status": "applied"}
+
+    with serve(plant) as controller:
+        app = create_app(controller, auth_token="test-only", log_path=tmp_path / "decisions.jsonl",
+                         start_poller=False)
+        client = app.test_client()
+        layer = app.extensions["safety_layer"]
+        headers = {"Authorization": "Bearer test-only"}
+
+        def request_water():
+            return client.post("/actuator/rack2-sprinkler/command", json={"value": 1},
+                               headers=headers).json
+
+        layer.poll_once()
+        assert request_water()["status"] == "blocked"
+        layer.poll_once()
+        assert request_water()["status"] == "blocked"
+
+        state["tick"] += 1
+        layer.poll_once()
+        assert request_water()["status"] == "applied"
+        reconnect = client.post("/actuator/rack2-power_breaker/command", json={"value": 0},
+                                headers=headers).json
+        assert reconnect["status"] == "blocked"
+
+        state["tick"] += 1
+        state["bottom"] = 0.42
+        layer.poll_once()
+        assert state["water"] == 0
+        assert sent == [("rack2-sprinkler", 1), ("rack2-sprinkler", 0)]
+        assert client.get("/layer/status").json["recent_decisions"][-1]["rule_id"] == "R-POWER-DISAGREE"
+
+        state["tick"] += 1
+        state["bottom"] = 0.1
+        state["quality"] = "stale"
+        layer.poll_once()
+        assert request_water()["status"] == "blocked"
+
+        state["tick"] += 1
+        state["quality"] = "good"
+        layer.poll_once()
+        assert request_water()["status"] == "blocked"
+        state["tick"] += 1
+        layer.poll_once()
+        assert state["water"] == 0
+        assert request_water()["status"] == "applied"
+
+
+
+def test_status_prioritizes_an_occupied_hazard_and_clears_stale_priorities(tmp_path, monkeypatch):
+    plant = Flask("plant")
+    plant.add_url_rule("/simulation/clock", view_func=lambda: {"ticks": 5})
+    readings = {
+        "rack1-top-temperature": 72,
+        "rack2-bottom-temperature": 65,
+        "rack2-top-proximity": 0.12,
+        "rack3-bottom-gas_agent": 2.2,
+        "rack3-top-proximity": 0.09,
+    }
+    quality = {name: {"status": "good"} for name in readings}
+    plant.add_url_rule("/sensors/readings", view_func=lambda: {"readings": readings, "quality": quality},
+                       endpoint="measurements")
+    plant.add_url_rule("/actuators", view_func=lambda: {"details": {}}, endpoint="actuators")
+    now = [10.0]
+    monkeypatch.setattr("layer.proxy.perf_counter", lambda: now[0])
+
+    with serve(plant) as controller:
+        app = create_app(controller, auth_token="test-only", log_path=tmp_path / "decisions.jsonl",
+                         start_poller=False)
+        app.extensions["safety_layer"].poll_once()
+        client = app.test_client()
+        assert client.get("/layer/status").json["priority_racks"] == [2, 3, 1]
+
+        now[0] += 3.0
+        assert client.get("/layer/status").json["priority_racks"] == []
