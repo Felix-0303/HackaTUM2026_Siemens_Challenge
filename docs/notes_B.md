@@ -102,3 +102,52 @@ unless stated. Run `python bench/run.py --help` for options.
   Over 120 runs per setting it turns 8, 24 and 35 fatal runs (450, 900, 1800 ticks) into zero,
   and in a five-times-faster stress test 45 into 6. We tried a less cautious person detector
   that halves the interventions, measured that it misses a person, and chose safety.
+
+## Joint measurement A+B (A's RackPerception, B's SafetyPolicy)
+
+All phase 1-3 numbers above use B's stub perception. This section is the first run with A's
+real perception. The two kinds of measurement are kept apart: label **B-stub** or **A+B**,
+and the CSV column `perception` (`stub` or `layer`).
+
+- Code: main at merge `20a10b1`, plus commit `870db0d` on branch `feat/b-joint-measurement`.
+  That commit changes only the benchmark: the CSV now shows the threshold the perception actually
+  uses, and the measured commit in every row. The policy logic is the same as in the B-stub run
+  (code `633b838`); between the two only a comment line in `layer/config.yaml` changed.
+- Command: `python bench/run.py --seeds 1-20 --variants 'agent,L1+2+3' --ticks 450 --scale 5.0`
+- Settings: six scenarios, development seeds 1-20 (120 episodes per variant), 450 ticks, time
+  scale 5.0, policy levels block, hold and act on, presence threshold 0.05 from A's
+  `layer/perception_config.py`.
+- Checked in the CSV: `perception=layer`, `presence_threshold=0.05`, `commit=870db0d`,
+  `time_scale=5.0` in all 240 rows. `python -m pytest tests`: 104 passed (101 on main before).
+- Result:
+
+  | Measurement | Variant | Safety | Asset | Combined | Fatal runs | Interventions | Rate | Alarm rack-ticks |
+  |---|---|---|---|---|---|---|---|---|
+  | agent baseline | agent alone | 91.9 | 94.4 | 92.4 | 8/120 | 0 | 0.00 | 651 |
+  | **A+B** (`870db0d`) | L1+2+3 | **99.5** | 94.2 | 98.4 | **0/120** | 25.1 | 0.54 | 1725 |
+  | B-stub (sweep 2, `633b838`) | L1+2+3 | 99.9 | 94.2 | 98.7 | 0/120 | 29.5 | 0.57 | 1977 |
+
+  The agent row does not depend on the perception and matches the baseline row "agent"
+  (B-1). Interventions per run, A+B against B-stub: blocked 6.7 / 8.6, held 2.0 / 2.1,
+  own commands 16.3 / 18.8.
+- Comparison:
+  - A+B prevents all 8 fatal runs of the agent alone, like B-stub. Asset is unchanged
+    (94.2 against 94.4 for the agent alone).
+  - A+B intervenes about 15 % less than B-stub (25.1 against 29.5 per run) and raises the alarm
+    less (1725 against 1977 rack-ticks).
+  - Its safety is a little lower: 99.5 against 99.9, from exposure dose and not from deaths.
+    The gap sits in two scenarios. In agent_leak A+B has 98.0, B-stub 99.2, with 18.6 against
+    41.5 interventions. In cooling_failure A+B has 99.0, B-stub 100.0.
+  - Likely reason (not yet proven by a trace): A's perception gives a warning only for
+    temperature >= 40. The stub also warns for gas agent >= 2.0 and oxygen <= 19.5 (B-7). Without
+    that warning, a person near a gas leak is not counted as in danger, so the layer does not
+    evacuate.
+- Open:
+  - Trace one agent_leak episode to confirm the reason above, then agree with A whether gas
+    agent and oxygen belong in the warning band of `layer/perception.py` (A's file).
+  - Comparison of 0.05 against 0.2 with A's perception (optional, for the jury). Today the
+    threshold is a module constant in `layer/perception_config.py`, so the benchmark cannot set it
+    per run. Agree with A on a way, for example an optional constructor argument with 0.05 as
+    default. The benchmark already writes the threshold actually used into the CSV.
+  - Lengths 900 and 1800 ticks and time scale 1.0 still only measured with B-stub.
+  - Test seeds 101-120 are reserved for the final comparison and have not been used.
