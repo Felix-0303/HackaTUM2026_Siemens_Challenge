@@ -80,3 +80,19 @@ def test_stale_fire_signal_stays_visible_and_marks_data_unreliable():
 
     assert rack.hazard == "fire"
     assert not rack.data_ok
+
+
+@pytest.mark.parametrize(("status", "data_ok"), [("good", True), ("stale", False)])
+def test_residual_gas_marks_the_rack_dangerous_without_reporting_fire(status, data_ok):
+    readings, quality = sample()
+    for position in ("top", "bottom"):
+        name = f"rack2-{position}-gas_agent"
+        readings[name] = 2.1 if position == "bottom" else 0.1
+        quality[name] = {"status": status if position == "bottom" else "good"}
+    readings["rack2-top-proximity"] = 0.08
+
+    rack = RackPerception().update(readings, quality, {}, 75)[2]
+
+    assert rack.person_possible
+    assert rack.hazard == "warning"
+    assert rack.data_ok == data_ok

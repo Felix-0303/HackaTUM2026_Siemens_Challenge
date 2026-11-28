@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 from hmac import compare_digest
@@ -20,11 +21,16 @@ from urllib3.util import Timeout
 
 from .contract import ACTUATOR_TYPES, Command, Decision
 from .log import DecisionLog
-from .perception import RackPerception
+from .perception import (
+    POSITIONS, RackPerception, finite_value, prioritized_racks, sensor_sample, spatial_evacuation_actions,
+)
 from .perception_config import (
+    ACTUATOR_CONFIRM_DEADLINE_TICKS,
     CONTROLLER_TIMEOUT_SECONDS,
     MAX_SNAPSHOT_AGE_SECONDS,
     POLL_INTERVAL_SECONDS,
+    POWER_CONFIRM_TICKS,
+    SPRINKLER_POWER_LIMIT,
 )
 
 
@@ -32,6 +38,12 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMAND_PATH = re.compile(r"/actuator/([^/]+)/command")
 ACTUATOR_NAME = re.compile(r"rack(10|[1-9])-([a-z_]+)")
 LIFE_SAFETY = frozenset({("alarm", 1), ("evac_light", 1), ("door_lock", 0)})
+EFFECT_DEPENDENCIES = {
+    ("gas_pump", 1): (("alarm", 1), ("evac_light", 1), ("door_lock", 0)),
+    ("sprinkler", 1): (("power_breaker", 1),),
+    ("power_breaker", 0): (("sprinkler", 0),),
+}
+TRACKED_ACTUATORS = frozenset({"alarm", "evac_light", "door_lock", "power_breaker", "sprinkler", "gas_pump"})
 CONTROLLER_GET_PATHS = frozenset({
     "/health", "/capabilities", "/sensors", "/sensors/readings", "/actuators",
     "/simulation/state", "/simulation/events",
@@ -162,23 +174,9 @@ class Controller:
             return response
 
 
-class PassThroughPolicy:
-    """Keep the proxy runnable while the optional policy module is absent."""
-
-    def decide(self, racks, command, tick):
-        return Decision("allow", "PASS", "pass-through policy")
-
-    def act(self, racks, tick):
-        return []
-
-
 def make_policy():
-    try:
-        from .policy import SafetyPolicy
-    except ModuleNotFoundError as error:
-        if error.name != f"{__package__}.policy":
-            raise
-        return PassThroughPolicy()
+    from .policy import SafetyPolicy
+
     return SafetyPolicy()
 
 
@@ -186,17 +184,150 @@ def is_life_safety(command):
     return (command.actuator, command.value) in LIFE_SAFETY
 
 
+class ActuatorFeedback:
+    """Confirm named binary actuator effects from later telemetry snapshots."""
+
+    def __init__(self, deadline_ticks=ACTUATOR_CONFIRM_DEADLINE_TICKS):
+        self.deadline_ticks = deadline_ticks
+        self.tick = None
+        self.details = {}
+        self.requests = {}
+
+    def observe(self, details, tick):
+        self.details = details
+        self.tick = tick
+
+    def accepted(self, name, target, tick):
+        previous = self.requests.get(name)
+        if previous is None or previous[0] != target:
+            self.requests[name] = (target, tick)
+
+    def confirmed(self, name, target):
+        if self.tick is None:
+            return False
+        details = self.details.get(name, {})
+        if not isinstance(details, Mapping) or details.get("faulted") is True:
+            return False
+        expected = self.requests.get(name)
+        if expected is not None:
+            last_target, accepted_tick = expected
+            if last_target != target or (accepted_tick is not None and self.tick <= accepted_tick):
+                return False
+        commanded = finite_value(details.get("commanded"))
+        effective = finite_value(details.get("effective"))
+        return commanded == target and effective is not None and 0 <= effective <= 1 and (
+            int(effective >= 0.5) == target
+        )
+
+    def block_followup(self, requirements):
+        missing = [name for name, target in requirements if not self.confirmed(name, target)]
+        if missing:
+            return Decision("block", "R-ACTUATOR-FEEDBACK", "effect not confirmed: " + ", ".join(missing))
+        return None
+
+    def status(self, available=True):
+        return {
+            name: {"target": target, "accepted_tick": accepted_tick,
+                   "state": self.effect_state(name, target, accepted_tick, available)}
+            for name, (target, accepted_tick) in self.requests.items()
+        }
+
+    def effect_state(self, name, target, accepted_tick, available):
+        if not available or self.tick is None:
+            return "telemetry_unavailable"
+        if self.confirmed(name, target):
+            return "confirmed"
+        details = self.details.get(name)
+        if isinstance(details, Mapping) and details.get("faulted") is True:
+            return "faulted"
+        if accepted_tick is not None and self.tick >= accepted_tick + self.deadline_ticks:
+            return "unconfirmed"
+        return "pending"
+
+
+def actuator_dependency_block(feedback, command):
+    requirements = EFFECT_DEPENDENCIES.get((command.actuator, command.value), ())
+    return feedback.block_followup(
+        (f"rack{command.rack_id}-{actuator}", target) for actuator, target in requirements
+    )
+
+
+class SprinklerPowerGuard:
+    """Use measured power as well as the breaker position to interlock water."""
+
+    def __init__(self):
+        self.tick = None
+        self.confirmed = {}
+        self.unsafe = {}
+
+    def observe(self, racks, readings, quality, tick):
+        follows_previous = self.tick is not None and tick == self.tick + 1
+        confirmed, unsafe = {}, {}
+        for rack in racks.values():
+            reason = self.unsafe_power(rack, readings, quality)
+            if reason is None:
+                previous = self.confirmed.get(rack.rack_id, 0) if follows_previous else 0
+                confirmed[rack.rack_id] = min(POWER_CONFIRM_TICKS, previous + 1)
+            else:
+                unsafe[rack.rack_id] = reason
+        self.tick, self.confirmed, self.unsafe = tick, confirmed, unsafe
+
+    @staticmethod
+    def breaker_isolated(rack):
+        return rack.commanded.get("power_breaker") == 1 and rack.effective.get("power_breaker", 0) >= 0.5
+
+    @classmethod
+    def unsafe_power(cls, rack, readings, quality):
+        if not cls.breaker_isolated(rack):
+            return "R-POWER-BREAKER", "power breaker has not isolated the rack"
+        samples = [
+            sensor_sample(readings, quality, f"rack{rack.rack_id}-{position}-power")
+            for position in POSITIONS
+        ]
+        if not all(good and value >= 0 for value, good in samples):
+            return "R-POWER-DATA", "power sensor data is stale or missing"
+        low, high = sorted(value for value, _ in samples)
+        if low > SPRINKLER_POWER_LIMIT:
+            return "R-POWER-HIGH", "both power readings exceed the isolation limit"
+        if high > SPRINKLER_POWER_LIMIT:
+            return "R-POWER-DISAGREE", "power sensors disagree about isolation"
+        return None
+
+    def block(self, rack, command):
+        if (command.actuator, command.value) == ("sprinkler", 1):
+            if not self.breaker_isolated(rack):
+                return Decision("block", "R-POWER-BREAKER", "power breaker has not isolated the rack")
+            reason = self.unsafe.get(command.rack_id)
+            if reason is not None:
+                return Decision("block", *reason)
+            if self.confirmed.get(command.rack_id, 0) < POWER_CONFIRM_TICKS:
+                return Decision("block", "R-POWER-CONFIRM", "waiting for consecutive safe power snapshots")
+        if (command.actuator, command.value) == ("power_breaker", 0) and (
+            rack.commanded.get("sprinkler", 1) >= 0.5 or rack.effective.get("sprinkler", 1) >= 0.5
+        ):
+            return Decision("block", "R-POWER-RECONNECT", "sprinkler is still commanded or effective")
+        return None
+
+    def stops(self, racks):
+        for rack_id, reason in self.unsafe.items():
+            if racks[rack_id].commanded.get("sprinkler") == 1:
+                yield Command(rack_id, "sprinkler", 0), Decision("allow", *reason)
+
+
 class SafetyLayer:
     """Serialize the plant snapshot, policy calls, writes and decision log."""
 
-    def __init__(self, controller, auth_token, log, policy_factory):
+    def __init__(self, controller, auth_token, log, policy_factory, *, spatial_evacuation=False):
         self.controller = controller
         self.authorization = f"Bearer {auth_token}" if auth_token else None
         self.log = log
         self.lock = Lock()
         self.policy_factory = policy_factory
+        self.spatial_evacuation = spatial_evacuation
         self.policy = None
         self.perception = RackPerception()
+        self.sprinkler_power = SprinklerPowerGuard()
+        self.actuator_feedback = ActuatorFeedback()
         self.racks = {}
         self.tick = None
         self.snapshot_at = None
@@ -218,6 +349,9 @@ class SafetyLayer:
             "available": available,
             "error": None if available else self.fault or "controller snapshot is stale",
             "racks": {rack_id: asdict(rack) for rack_id, rack in self.racks.items()},
+            "priority_racks": prioritized_racks(self.racks) if available else [],
+            "actuator_feedback": self.actuator_feedback.status(available),
+            "spatial_evacuation": self.spatial_evacuation,
             "recent_decisions": list(self.log.recent),
         }
 
@@ -245,6 +379,9 @@ class SafetyLayer:
 
             try:
                 self.update_and_act(readings, quality, actuators, tick)
+            except ModuleNotFoundError:
+                self.policy = None
+                self.fault = "protection policy is unavailable"
             except Exception:
                 self.policy = None
                 self.fault = "perception or policy failed"
@@ -252,15 +389,25 @@ class SafetyLayer:
     def update_and_act(self, readings, quality, actuators, tick):
         if self.tick is not None and tick < self.tick:
             self.perception = RackPerception()
+            self.sprinkler_power = SprinklerPowerGuard()
+            self.actuator_feedback = ActuatorFeedback()
             self.policy = None
         if self.policy is None:
             self.policy = self.policy_factory()
         self.racks = self.perception.update(readings, quality, actuators, tick)
+        self.sprinkler_power.observe(self.racks, readings, quality, tick)
+        self.actuator_feedback.observe(actuators, tick)
         self.tick = tick
         self.snapshot_at = perf_counter()
         self.fault = None
 
-        for command, decision in self.policy.act(self.racks, tick):
+        for command, decision in self.sprinkler_power.stops(self.racks):
+            self.send_action(command, decision)
+
+        actions = self.policy.act(self.racks, tick)
+        if self.spatial_evacuation and actions:
+            actions = spatial_evacuation_actions(self.racks, actions)
+        for command, decision in actions:
             rack = self.racks[command.rack_id]
             previous = rack.commanded.get(command.actuator)
             if decision.action != "allow" or previous is None or previous == command.value:
@@ -268,6 +415,10 @@ class SafetyLayer:
             if not is_life_safety(command) and (
                 not self.has_fresh_snapshot() or not self.has_actuator_state(command)
             ):
+                continue
+            blocked = self.guard_followup(rack, command)
+            if blocked is not None:
+                self.record("layer", command, blocked, perf_counter())
                 continue
             self.send_action(command, decision)
 
@@ -291,7 +442,12 @@ class SafetyLayer:
             decision = Decision("allow", error.rule_id, error.reason)
         self.record("layer", command, decision, started)
 
+    def guard_followup(self, rack, command):
+        return self.sprinkler_power.block(rack, command) or actuator_dependency_block(self.actuator_feedback, command)
+
     def remember_command(self, command):
+        if command.actuator in TRACKED_ACTUATORS:
+            self.actuator_feedback.accepted(command.name, command.value, self.tick)
         rack = self.racks.get(command.rack_id)
         if rack is not None:
             commanded = {**rack.commanded, command.actuator: float(command.value)}
@@ -316,6 +472,10 @@ class SafetyLayer:
             decision = self.policy.decide(self.racks, command, self.tick)
             if not isinstance(decision, Decision) or decision.action not in ("allow", "block", "hold"):
                 raise ValueError("invalid policy decision")
+            if decision.action == "allow":
+                guarded = self.guard_followup(self.racks[command.rack_id], command)
+                if guarded is not None:
+                    return guarded
             return decision
         except Exception:
             self.policy = None
@@ -373,7 +533,7 @@ class SafetyLayer:
 
 def create_app(
     controller_url=None, *, auth_token=None, log_path=None,
-    policy_factory=make_policy, start_poller=True,
+    policy_factory=make_policy, start_poller=True, spatial_evacuation=None,
 ):
     """Create the proxy and start its single poller for the live controller."""
     load_environment()
@@ -382,7 +542,9 @@ def create_app(
     if auth_token is None:
         auth_token = os.environ.get("CONTROLLER_AUTH_TOKEN")
     log = DecisionLog(Path(log_path or ROOT / "logs" / "decisions.jsonl"))
-    layer = SafetyLayer(controller, auth_token, log, policy_factory)
+    if spatial_evacuation is None:
+        spatial_evacuation = os.getenv("SAFETY_SPATIAL_EVACUATION") == "1"
+    layer = SafetyLayer(controller, auth_token, log, policy_factory, spatial_evacuation=spatial_evacuation)
     app.extensions["safety_layer"] = layer
 
     @app.before_request
