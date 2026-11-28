@@ -92,3 +92,12 @@ Run the development benchmark with the Siemens simulator available through `SIM_
 ```
 
 Check that the CSV has 120 rows per variant across the six standard scenarios, with `perception=layer` and `presence_threshold=0.05` in both variants. The live demo and the headless run both use `RackPerception` and `SafetyPolicy` from the joint checkout. Seeds 101–120 are reserved for the final comparison.
+
+The Windows run at `20a10b1` completed 240 development episodes, with the same six scenarios and seeds 1–20 for each variant. All rows used the joint perception at 0.05.
+
+| Variant | Runs with a fatality | Safety | Asset | Combined | Interventions per run |
+|---|---:|---:|---:|---:|---:|
+| Agent alone | 8 / 120 | 91.9 | 94.4 | 92.4 | 0.0 |
+| Agent with the safety layer | 0 / 120 | 99.5 | 94.2 | 98.4 | 25.1 |
+
+For the pitch, pair the live evacuation and held-command sequence with the benchmark's fatal-run counts. Report the 450-tick duration, time scale 5.0 and development seed range alongside the comparison.
