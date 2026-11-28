@@ -5,12 +5,17 @@ policy:
   # B-3: active intervention levels (1 block, 2 hold, 3 act).
   levels:
     block: true
-    hold: false
-    act: false
+    hold: true
+    act: true
+  # B-20: only switching these ON is held; everything else unsafe is blocked.
+  # Not sprinkler: the agent never cuts power, so a held sprinkler could never be released.
+  hold_actuators: [gas_pump]
+  # B-21: a held command is dropped after this many ticks (agent revisits a rack every ~160)
+  hold_ttl_ticks: 60
 
 # B-2: stand-in perception for the benchmark until layer/perception.py (owner A) exists.
 stub_perception:
-  presence_threshold: 0.05    # B-4: scoring counts a person from proximity 0.05
+  presence_threshold: 0.2     # B-4: same safety as 0.05 in our runs, half the interventions
   presence_hold_ticks: 30     # B-5: a person seen stays possible for 30 ticks (baseline value)
   fire_smoke: 5.0             # B-6: same fire band as the reference agent
   fire_co2: 2000.0

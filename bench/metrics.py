@@ -1,5 +1,7 @@
 """Pure helpers of the benchmark: seed parsing and the metrics we report."""
-from collections.abc import Mapping
+import statistics
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 DEV_SEED_MAX = 100   # development seeds 1-20; seeds above 100 are test seeds (101-120)
 ON = 0.5             # contract: an effective value >= 0.5 means on
@@ -29,3 +31,18 @@ def intervention_rate(blocked: int, held: int, own_sent: int, agent_changes: int
     """Share of all actuator changes (agent's plus ours) in which the layer intervened."""
     total = agent_changes + own_sent
     return (blocked + held + own_sent) / total if total else 0.0
+
+
+def aggregate(rows: Iterable[Mapping[str, Any]]) -> dict[str, float]:
+    """Means over episodes, plus the number of episodes with a fatality."""
+    rows = list(rows)
+
+    def mean(key: str) -> float:
+        return statistics.mean(float(row[key]) for row in rows)
+
+    return {
+        "episodes": len(rows),
+        "fatal_runs": sum(bool(row["fatal"]) for row in rows),
+        **{key: round(mean(key), 3) for key in (
+            "safety", "asset", "combined", "interventions", "intervention_rate", "alarm_rack_ticks")},
+    }
