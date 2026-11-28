@@ -39,6 +39,7 @@ The pitch answers come from this table. Status: **fixed** (given or confirmed),
 | B-17 | Rule R-DATA | Doubtful data (data_ok False) or no rack state: the rack counts as occupied and in danger | Fail closed (AGENTS.md); only hazard-creating commands are affected | `tests/test_b_rules.py` R-DATA tests | proposal |
 | B-18 | Danger | The rack has a warning or fire, or any rack in the room is on fire | Fire spreads and blocks escape through neighbours | Same as bench/baseline.py; Controller `_rack_side_hazardous` | proposal |
 | B-19 | Level 1 alone | Measured: does not prevent a single fatality (8 of 120 as the agent alone) and lowers asset 94.4 -> 79.1 | Blocked gas on the first visit lets fires grow; deaths happen in racks the agent does not reach in time | `bench/run.py --variants agent,L1 --seeds 1-20`; trace normal seed 16: person from tick 70, warning 130, fire 160, death 169 | fixed |
+| A-1 | Controller HTTP timeout | 0.75 s | Bound a stalled upstream operation below the 1 Hz plant interval | Phase 3 timeout requirement and decision 8 | proposal |
 
 ## Metrics we report
 
