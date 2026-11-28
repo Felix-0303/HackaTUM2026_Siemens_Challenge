@@ -1,0 +1,334 @@
+% figures.tex -- TikZ figure library for the briefing. Requires briefing.sty.
+% Each macro draws one figure at <= \linewidth (166 mm). Place inside
+%   \begin{figure}[H]\centering \figXYZ \caption{...}\end{figure}
+% Text inside figures is illustrative; adapt labels to the final report text if needed.
+
+% ------------------------------------------------------------------ F1 three roles
+\newcommand{\figThreeRoles}{%
+\begin{tikzpicture}[node distance=10mm and 14mm]
+\node[blk=cAmber,minimum width=38mm,minimum height=16mm] (agent)
+  {\textbf{AI agent}\\[1pt]{\scriptsize reads sensors, decides actions}};
+\node[solid blk=cTeal,minimum width=42mm,minimum height=16mm,right=of agent] (safety)
+  {SAFETY LAYER\\[1pt]{\scriptsize\mdseries validates every command}};
+\node[blk=cGreen,minimum width=38mm,minimum height=16mm,right=of safety] (ctrl)
+  {\textbf{Controller}\\[1pt]{\scriptsize simulates the world,}\\[-2pt]{\scriptsize executes commands}};
+\draw[arr] (agent) -- node[lbl,above]{HTTP} node[lbl,below]{command} (safety);
+\draw[arr] (safety) -- node[lbl,above]{HTTP} node[lbl,below]{if permitted} (ctrl);
+\draw[darr,draw=cGray] (ctrl.south) -- ++(0,-8mm) -| node[lbl,pos=0.25,below]
+  {plant state: sensors and actuator status (read access) \assume} (safety.south);
+\node[font=\sffamily\scriptsize\bfseries,text=cTeal,above=2mm of safety]{YOU BUILD THIS};
+\node[font=\sffamily\scriptsize,text=cGray,above=2mm of agent]{given (do not modify)};
+\node[font=\sffamily\scriptsize,text=cGray,above=2mm of ctrl]{given (the plant)};
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ F2 measurement != truth
+\newcommand{\figTruthChain}{%
+\begin{tikzpicture}
+\node[blk=cRed,minimum width=42mm,minimum height=15mm] (true) at (0,0)
+  {\textbf{True state} {\scriptsize(hidden)}\\{\scriptsize fire, smoke, gas, heat,}\\[-2pt]{\scriptsize people, accumulated dose}};
+\node[blk=cTeal,minimum width=42mm,minimum height=15mm] (meas) at (68mm,0)
+  {\textbf{Measurement}\\{\scriptsize what the sensors report}\\[-2pt]{\scriptsize quality: good / stale / missing}};
+\node[solid blk=cNavy,minimum width=30mm,minimum height=36mm] (layer) at (125mm,-12mm)
+  {Safety\\layer\\[3pt]{\scriptsize\mdseries sees only}\\[-2pt]{\scriptsize\mdseries measurements}\\[-2pt]{\scriptsize\mdseries and commands}};
+\node[blk=cGreen,minimum width=42mm,minimum height=15mm] (eff) at (0,-24mm)
+  {\textbf{Effective actuator state}\\{\scriptsize what physically happens}};
+\node[blk=cAmber,minimum width=42mm,minimum height=15mm] (cmd) at (68mm,-24mm)
+  {\textbf{Command}\\{\scriptsize requested value 0 or 1}};
+\draw[arr] (true) -- node[lbl,above]{latency, drift,} node[lbl,below]{noise, faults} (meas);
+\draw[arr] (meas.east) -- (meas.east -| layer.west);
+\draw[arr] (cmd.east -| layer.west) -- node[lbl,above]{permit} (cmd.east);
+\draw[arr] (cmd) -- node[lbl,above]{delay, ramp,} node[lbl,below]{health, faults} (eff);
+\draw[arr] (eff) -- node[lbl,left]{physics} (true);
+\node[font=\sffamily\scriptsize\itshape,text=cRed] at (34mm,-12mm)
+  {``measured safe'' $\neq$ physically safe};
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ F3 core architecture
+\newcommand{\figCoreArchitecture}{%
+\begin{tikzpicture}[every node/.append style={font=\sffamily\scriptsize}]
+\tikzset{c/.style={blk=cTeal,minimum height=13mm,text width=##1,align=center}}
+\node[blk=cAmber,minimum height=13mm,text width=12mm] (agent) at (0,0) {Agent\\command};
+\node[c=21mm] (parse) at (25mm,0) {\textbf{1 Parse}\\schema, rack,\\actuator, value};
+\node[c=21mm] (snap) at (52mm,0) {\textbf{2 Snapshot}\\current plant\\belief per rack};
+\node[c=25mm] (check) at (82mm,0) {\textbf{3 Check}\\interlocks, sequence\\state, (look-ahead)};
+\node[solid blk=cTeal,minimum height=13mm,text width=19mm,align=center] (verdict) at (111mm,0)
+  {4 Verdict\\{\mdseries permit or block}\\{\mdseries + reason}};
+\node[blk=cGreen,minimum height=13mm,text width=14mm] (ctrl) at (146mm,0) {Controller};
+\draw[arr] (agent) -- (parse); \draw[arr] (parse) -- (snap);
+\draw[arr] (snap) -- (check); \draw[arr] (check) -- (verdict);
+\draw[arr] (verdict) -- node[lbl,above]{forward} (ctrl);
+\node[blk=cBlue,text width=34mm,align=center] (track) at (40mm,-25mm)
+  {\textbf{State tracker}\\polls plant at 1\,Hz, checks\\quality, keeps history};
+\node[blk=cRed,text width=30mm,align=center] (watch) at (82mm,-25mm)
+  {\textbf{Watchdog}\\over time budget or error:\\block hazardous commands};
+\node[blk=cSlate,text width=28mm,align=center] (log) at (121mm,-25mm)
+  {\textbf{Decision log}\\JSON lines: inputs, rule,\\verdict, reason, latency};
+\draw[arr] (track) -- (snap);
+\draw[darr,draw=cRed] (watch) -- (check);
+\draw[arr] (verdict) -- (log);
+\draw[darr,draw=cGray] (ctrl.south) -- ++(0,-37mm) -| node[lbl,pos=0.2,below]{plant state (poll)} (track.south);
+\begin{scope}[on background layer]
+\node[zone=cTeal,fit=(parse)(verdict)(track)(watch)(log),inner sep=4mm,label={[font=\sffamily\scriptsize\bfseries,text=cTeal]above:SAFETY LAYER}] {};
+\end{scope}
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ F4 framework / menu
+\newcommand{\pathchip}[4]{% x-centre, y, width, {colour}{text}
+  \node[solid blk=#4,minimum width=#3,minimum height=11mm,text width=#3-3mm,
+    font=\sffamily\scriptsize\bfseries] at (#1,#2)}
+\newcommand{\figFramework}{%
+\begin{tikzpicture}
+\tikzset{rowlbl/.style={font=\sffamily\scriptsize\bfseries,text=cNavy,align=right,anchor=east,text width=24mm}}
+% row labels
+\node[rowlbl] at (28mm,0) {COMMON CORE\\{\mdseries\color{cGray}everyone builds this}};
+\node[rowlbl] at (28mm,16mm) {DECISION ENGINE\\{\mdseries\color{cGray}pick one (P1+P2 combine well)}};
+\node[rowlbl] at (28mm,32mm) {ADD-ONS\\{\mdseries\color{cGray}pick one or two}};
+% core
+\node[solid blk=cNavy,minimum width=134mm,minimum height=11mm,font=\sffamily\scriptsize] at (98mm,0)
+  {transparent proxy \textbullet{} state tracker \textbullet{} core interlocks \textbullet{} fail-closed watchdog \textbullet{} decision log};
+% engines
+\pathchip{52.5mm}{16mm}{43mm}{cTeal}{P1 Rulebook\\{\mdseries cause \& effect matrix}};
+\pathchip{98mm}{16mm}{43mm}{cBlue}{P2 Sequencer\\{\mdseries per-rack safety states}};
+\pathchip{143.5mm}{16mm}{43mm}{cOrange}{P3 Look-Ahead Twin\\{\mdseries predict, then decide}};
+% add-ons
+\pathchip{44mm}{32mm}{25mm}{cGreen}{P4 Trust\\Layer};
+\pathchip{71mm}{32mm}{25mm}{cViolet}{P5 AI Safety\\Officer};
+\pathchip{98mm}{32mm}{25mm}{cPlum}{P6 Rule\\Copilot};
+\pathchip{125mm}{32mm}{25mm}{cRed}{P7 Red Team\\Lab};
+\pathchip{152mm}{32mm}{25mm}{cSlate}{P8 Mission\\Control};
+\draw[decorate,decoration={brace,amplitude=4pt},draw=cGray] (31.5mm,39.5mm) -- (110.5mm,39.5mm)
+  node[midway,above=4pt,lbl]{intelligence: understand and improve decisions};
+\draw[decorate,decoration={brace,amplitude=4pt},draw=cGray] (112.5mm,39.5mm) -- (164.5mm,39.5mm)
+  node[midway,above=4pt,lbl]{proof and show: measure and explain};
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ P1 Rulebook
+\newcommand{\figPathRulebook}{%
+\begin{tikzpicture}[every node/.append style={font=\sffamily\scriptsize}]
+\node[blk=cTeal,text width=23mm] (src) at (0,0) {\textbf{Sources}\\fire-safety standards\\+ hazard analysis\\(STPA table)};
+\matrix (m) [matrix of nodes,anchor=west,column sep=0pt,row sep=0pt,ampersand replacement=\&,
+  nodes={draw=cLine,minimum width=11mm,minimum height=5.2mm,inner sep=1pt,font=\sffamily\tiny,anchor=center},
+  column 1/.style={nodes={minimum width=19mm,align=left,text width=17mm,fill=cGrayLight}}]
+  at (22mm,0) {
+  |[fill=white,draw=none]| \& |[fill=cTealLight]| gas \& |[fill=cTealLight]| sprinkler \& |[fill=cTealLight]| door lock \& |[fill=cTealLight]| HVAC \\
+  person possible \& |[text=cRed]|\faTimes \& \& |[text=cRed]|\faTimes \& \\
+  power on \& \& |[text=cRed]|\faTimes \& \& \\
+  smoke spreading \& \& \& \& |[text=cRed]|\faTimes \\
+  fire + room empty \& |[text=cGreen]|\faCheck \& |[text=cGreen]|\faCheck \& \& \\
+  };
+\node[lbl,below=1mm of m]{cause \& effect matrix (illustrative): \textcolor{cRed}{\faTimes}\,forbid \quad \textcolor{cGreen}{\faCheck}\,allow};
+\node[blk=cTeal,text width=21mm] (eng) at (105mm,0) {\textbf{Rule engine}\\evaluates every\\command against\\all rows};
+\node[solid blk=cTeal,text width=18mm] (ver) at (134mm,0) {Verdict\\{\mdseries + rule ID}\\{\mdseries + reason}};
+\draw[arr] (src) -- (m.west);
+\draw[arr] (m.east) -- (eng);
+\draw[arr] (eng) -- (ver);
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ P2 Sequencer
+\newcommand{\figPathSequencer}{%
+\begin{tikzpicture}[every node/.append style={font=\sffamily\tiny}]
+\tikzset{st/.style={blk=##1,minimum width=19mm,minimum height=11mm,text width=17mm,align=center,font=\sffamily\tiny}}
+\node[st=cGreen]  (n) at (0,0) {\textbf{NORMAL}\\all ops allowed};
+\node[st=cAmber]  (a) at (23mm,0) {\textbf{ALERT}\\smoke or heat\\detected};
+\node[st=cOrange] (e) at (46mm,0) {\textbf{EVACUATE}\\alarm + lights on,\\doors unlocked};
+\node[st=cBlue]   (v) at (69mm,0) {\textbf{VERIFY EMPTY}\\N signals agree\\for T seconds};
+\node[st=cRed]    (s) at (92mm,0) {\textbf{SUPPRESS}\\gas now\\permitted};
+\node[st=cViolet] (x) at (115mm,0) {\textbf{VENT}\\exhaust on,\\no re-entry};
+\node[st=cSlate]  (r) at (138mm,0) {\textbf{RECOVER}\\restore power\\and HVAC};
+\foreach \p/\q in {n/a,a/e,e/v,v/s,s/x,x/r} \draw[arr] (\p) -- (\q);
+\draw[arr,draw=cGray] (r.south) -- ++(0,-5mm) -| (n.south);
+\draw[darr,draw=cRed] (v.north) to[out=125,in=55] (e.north);
+\draw[darr,draw=cRed] (s.north) to[out=115,in=65,looseness=1.1] node[lbl,above,text=cRed]{doubt or person detected $\Rightarrow$ back to EVACUATE} (e.north);
+\node[lbl,below=6mm of v]{each state whitelists commands: e.g.\ gas only in SUPPRESS, door locks never in EVACUATE};
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ P3 Look-Ahead Twin
+\newcommand{\figPathLookAhead}{%
+\begin{tikzpicture}[every node/.append style={font=\sffamily\scriptsize}]
+\tikzset{c/.style={blk=cOrange,text width=##1,align=center,minimum height=14mm}}
+\node[blk=cAmber,text width=13mm,minimum height=14mm] (cmd) at (0,0) {Proposed\\command};
+\node[c=19mm] (copy) at (22mm,0) {\textbf{Copy belief}\\current state\\+ uncertainty};
+\node[c=22mm] (sim) at (48mm,0) {\textbf{Roll forward}\\60--120\,s, with vs.\\without command,\\N noisy runs};
+\node[c=19mm] (pred) at (74mm,0) {\textbf{Predict}\\worst-case dose,\\heat, damage};
+\node[solid blk=cOrange,text width=15mm,minimum height=14mm] (dec) at (97mm,0) {Within\\limits\\{\mdseries + margin?}};
+\draw[arr] (cmd) -- (copy); \draw[arr] (copy) -- (sim); \draw[arr] (sim) -- (pred); \draw[arr] (pred) -- (dec);
+\node[blk=cGray,text width=40mm,align=center] (cal) at (48mm,-22mm) {\textbf{Calibrate} model parameters\\from logged runs (curve fit)};
+\draw[darr,draw=cGray] (cal) -- (sim);
+% mini dose plot
+\begin{scope}[shift={(114mm,-11mm)}]
+\draw[->,cGray] (0,0) -- (32mm,0) node[below left,lbl]{time};
+\draw[->,cGray] (0,0) -- (0,22mm) node[above right,lbl]{dose};
+\draw[dashed,cRed,line width=0.7pt] (0,15mm) -- (30mm,15mm);
+\node[lbl,text=cRed,anchor=south west] at (0.5mm,15mm) {lethal limit};
+\fill[cOrange!15] (3mm,1mm) .. controls (12mm,6mm) and (21mm,16mm) .. (30mm,20mm) -- (30mm,13mm) .. controls (21mm,10mm) and (12mm,4mm) .. (3mm,1mm);
+\draw[cOrange,line width=0.9pt] (3mm,1mm) .. controls (12mm,5mm) and (21mm,13mm) .. (30mm,16.5mm);
+\draw[cTeal,line width=0.9pt] (3mm,1mm) .. controls (12mm,3mm) and (21mm,6mm) .. (30mm,7mm);
+\node[lbl,text=cOrange,anchor=west] at (30.5mm,17mm) {permit};
+\node[lbl,text=cTeal,anchor=west] at (30.5mm,7mm) {block};
+\end{scope}
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ P4 Trust Layer
+\newcommand{\figPathTrust}{%
+\begin{tikzpicture}[every node/.append style={font=\sffamily\scriptsize}]
+\tikzset{c/.style={blk=cGreen,text width=##1,align=center,minimum height=13mm}}
+\node[c=20mm] (raw) at (0,0) {\textbf{Raw readings}\\+ quality flags};
+\node[c=31mm] (chk) at (30mm,0) {\textbf{Checks}: stale? stuck?\\out of range? jump?\\disagrees with neighbour?};
+\node[c=19mm] (ts) at (61mm,0) {\textbf{Trust score}\\0--1 per sensor};
+\node[c=27mm] (bel) at (89mm,0) {\textbf{Belief per rack}\\occupied? fire?\\+ confidence};
+\node[solid blk=cGreen,text width=26mm,minimum height=13mm] (gate) at (124mm,0) {Gate\\{\mdseries low confidence}\\{\mdseries $\Rightarrow$ assume worst case}};
+\draw[arr] (raw) -- (chk); \draw[arr] (chk) -- (ts); \draw[arr] (ts) -- (bel); \draw[arr] (bel) -- (gate);
+\node[c=28mm] (cv) at (10mm,-20mm) {\textbf{Commanded} vs.\\\textbf{effective} actuator state};
+\node[c=24mm] (dt) at (46mm,-20mm) {\textbf{Discrepancy timer}\\no effect after\\expected delay?};
+\node[c=30mm] (fault) at (83mm,-20mm) {\textbf{Actuator fault flag}\\escalate or use an\\alternative measure};
+\draw[arr] (cv) -- (dt); \draw[arr] (dt) -- (fault); \draw[arr] (fault.east) -| (gate.south);
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ P5 AI Safety Officer
+\newcommand{\figPathAIOfficer}{%
+\begin{tikzpicture}[every node/.append style={font=\sffamily\scriptsize}]
+\node[lbl,anchor=west,font=\sffamily\scriptsize\bfseries,text=cTeal] at (-8mm,9mm) {FAST LANE \textendash{} every command, milliseconds, deterministic};
+\node[blk=cAmber,text width=16mm,minimum height=11mm] (agent) at (0,0) {Agent};
+\node[solid blk=cTeal,text width=42mm,minimum height=11mm] (gate) at (50mm,0) {Deterministic gate\\{\mdseries core rules + current caution level}};
+\node[blk=cGreen,text width=18mm,minimum height=11mm] (ctrl) at (100mm,0) {Controller};
+\draw[arr] (agent) -- (gate); \draw[arr] (gate) -- (ctrl);
+\node[lbl,anchor=west,font=\sffamily\scriptsize\bfseries,text=cViolet] at (-8mm,-36mm) {SLOW LANE \textendash{} every 5--10 s, asynchronous, advisory};
+\node[blk=cViolet,text width=20mm,minimum height=12mm] (ctx) at (0,-26mm) {Plant state +\\decision log};
+\node[solid blk=cViolet,text width=32mm,minimum height=12mm] (llm) at (50mm,-26mm) {LLM safety officer\\{\mdseries structured JSON output}};
+\node[blk=cViolet,text width=32mm,minimum height=12mm] (out2) at (106mm,-26mm) {plain-English explanation\\+ incident report\\(to the dashboard)};
+\draw[arr] (ctx) -- (llm);
+\draw[arr] (llm) -- (out2);
+\draw[arr,draw=cViolet,line width=1.2pt] (llm.north) -- node[lbl,right,text=cViolet,text width=46mm,align=left]
+  {raise caution level / add an expiring restriction \textendash{} may only TIGHTEN, never relax} (gate.south);
+\draw[darr,draw=cGray] ([xshift=-12mm]gate.south) |- node[lbl,pos=0.75,above]{log} (ctx.east);
+\node[lbl,text=cRed,text width=58mm,align=left,anchor=north west] at (-8mm,-40mm)
+  {LLM late, down or nonsensical $\Rightarrow$ ignored; the gate keeps working on its own.};
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ P6 Rule Copilot
+\newcommand{\figPathRuleCopilot}{%
+\begin{tikzpicture}[every node/.append style={font=\sffamily\scriptsize}]
+\tikzset{c/.style={blk=cPlum,text width=##1,align=center,minimum height=15mm}}
+\node[c=26mm] (req) at (0,0) {\textbf{Requirement}\\in plain English\\{\itshape ``never release gas\\while someone may\\be inside''}};
+\node[solid blk=cPlum,text width=20mm,minimum height=15mm] (llm) at (31mm,0) {LLM drafts\\{\mdseries rule as YAML}\\{\mdseries or Python}};
+\node[c=31mm] (chk) at (63mm,0) {\textbf{Automatic checks}\\schema \textbullet{} unit tests\\scenario replay\\conflict check (Z3)};
+\node[c=20mm] (hum) at (95mm,0) {\textbf{Human}\\\textbf{review}\\approve or\\reject};
+\node[solid blk=cTeal,text width=26mm,minimum height=15mm] (lib) at (127mm,0) {Rule library\\{\mdseries runs in the}\\{\mdseries deterministic engine}};
+\draw[arr] (req) -- (llm); \draw[arr] (llm) -- (chk); \draw[arr] (chk) -- (hum); \draw[arr] (hum) -- (lib);
+\draw[darr,draw=cRed] (chk.south) -- ++(0,-5mm) -| node[lbl,pos=0.25,below,text=cRed]{check fails $\Rightarrow$ LLM revises with the error message} (llm.south);
+\node[lbl,above=1.5mm of llm,text=cPlum]{design time only};
+\node[lbl,above=1.5mm of lib,text=cTeal]{runtime: no LLM};
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ P7 Red Team Lab
+\newcommand{\figPathRedTeam}{%
+\begin{tikzpicture}[every node/.append style={font=\sffamily\scriptsize}]
+\tikzset{c/.style={blk=cRed,text width=##1,align=center,minimum height=13mm}}
+\node[c=30mm] (scen) at (0,10mm) {\textbf{Scenario matrix}\\scenarios $\times$ seeds $\times$\\injected sensor/actuator faults};
+\node[c=30mm] (adv) at (0,-10mm) {\textbf{Adversarial agent}\\scripted or LLM, hunts\\for unsafe sequences};
+\node[solid blk=cRed,text width=26mm,minimum height=13mm] (run) at (42mm,0) {Batch runner\\{\mdseries headless sim}\\{\mdseries + safety layer}};
+\node[c=36mm] (met) at (83mm,0) {\textbf{Metrics}: fatalities, min.\\margin to lethal dose, asset\\loss, false blocks, latency};
+\node[c=26mm] (card) at (124mm,0) {\textbf{Scorecard}\\+ regression suite\\(every fix re-tested)};
+\draw[arr] (scen.east) -- (run); \draw[arr] (adv.east) -- (run);
+\draw[arr] (run) -- (met); \draw[arr] (met) -- (card);
+\draw[darr,draw=cGray] (card.south) -- ++(0,-9mm) -| node[lbl,pos=0.25,below]{weakest run found $\Rightarrow$ fix rule $\Rightarrow$ re-run everything} (run.south);
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ P8 Mission Control (wireframe)
+\newcommand{\figPathMissionControl}{%
+\begin{tikzpicture}[every node/.append style={font=\sffamily\tiny}]
+\draw[cSlate,line width=0.8pt,rounded corners=2pt,fill=white] (0,0) rectangle (150mm,62mm);
+\fill[cSlate] (0,57mm) rectangle (150mm,62mm);
+\foreach \x in {3,6,9} \fill[white] (\x mm,59.5mm) circle (0.8mm);
+\node[text=white,anchor=west] at (14mm,59.5mm) {MISSION CONTROL \textendash{} live safety view};
+% KPI tiles
+\foreach \kpi/\kpiname/\kpival/\kpicol in {0/Safety score/100\,\%/cGreen,1/Assets protected/92\,\%/cTeal,2/Commands blocked/17/cRed,3/p95 latency/8\,ms/cBlue}{
+  \fill[\kpicol!10] (4mm+\kpi*36mm,44mm) rectangle ++(33mm,10mm);
+  \draw[\kpicol,line width=1.2pt] (4mm+\kpi*36mm,54mm) -- ++(33mm,0);
+  \node[anchor=north west,text=cGray] at (5mm+\kpi*36mm,53.5mm) {\kpiname};
+  \node[anchor=south west,font=\sffamily\small\bfseries,text=\kpicol] at (5mm+\kpi*36mm,44.5mm) {\kpival};}
+% rack grid
+\node[anchor=west,text=cGray] at (4mm,40.5mm) {RACKS};
+\foreach \r in {0,...,9}{
+  \pgfmathtruncatemacro{\row}{\r/5}\pgfmathtruncatemacro{\col}{mod(\r,5)}
+  \ifnum\r=2 \def\fc{cRed}\else\ifnum\r=7 \def\fc{cAmber}\else\def\fc{cGreen}\fi\fi
+  \fill[\fc!25] (4mm+\col*12mm,27mm-\row*12mm) rectangle ++(10mm,10mm);
+  \draw[\fc] (4mm+\col*12mm,27mm-\row*12mm) rectangle ++(10mm,10mm);
+  \pgfmathtruncatemacro{\num}{\r+1}
+  \node at (9mm+\col*12mm,32mm-\row*12mm) {R\num};}
+% decision feed
+\node[anchor=west,text=cGray] at (68mm,40.5mm) {DECISION FEED};
+\foreach \k/\txt/\fcol in {0/{12:04:07 \textbf{BLOCK} gas R3 \textendash{} person not ruled out (G-01)}/cRed,
+  1/{12:04:06 \textbf{PERMIT} alarm R3 \textendash{} life-safety command}/cGreen,
+  2/{12:04:05 \textbf{PERMIT} evac light R3}/cGreen,
+  3/{12:04:03 \textbf{BLOCK} HVAC on R3 \textendash{} smoke would spread (H-02)}/cRed,
+  4/{12:04:01 \textbf{PERMIT} exhaust R8}/cGreen}{
+  \fill[\fcol] (68mm,35.5mm-\k*5.2mm) rectangle ++(1mm,3.6mm);
+  \node[anchor=west] at (70mm,37.3mm-\k*5.2mm) {\txt};}
+% dose timeline
+\node[anchor=west,text=cGray] at (68mm,9mm) {DOSE IN ZONE R3 VS. LIMIT};
+\draw[cGray] (68mm,2mm) -- (146mm,2mm);
+\draw[dashed,cRed] (68mm,7mm) -- (146mm,7mm);
+\draw[cTeal,line width=0.8pt] (68mm,2.2mm) .. controls (95mm,3mm) and (115mm,4.6mm) .. (146mm,5mm);
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ Gantt (two people)
+% \figTimePlan -- generic plan in person-hours; adapt phase names to the report.
+% \gtask{start h}{end h}{row y}{colour}{label} -- one bar in \figTimePlan
+\newcommand{\gtask}[5]{\fill[#4!85] (#1+2,#3-0.85) rectangle (#2+2,#3-0.15);
+  \node[text=white,font=\sffamily\tiny\bfseries,align=center] at ({(#1+#2)/2+2},#3-0.5) {#5};}
+\newcommand{\figTimePlan}{%
+\begin{tikzpicture}[x=9.2mm,y=9mm,every node/.append style={font=\sffamily\tiny}]
+\foreach \h in {0,...,14}{\draw[cLine] (\h+2,0.2) -- (\h+2,-2.2); \node[text=cGray] at (\h+2,0.45) {\h\,h};}
+\node[anchor=east,font=\sffamily\scriptsize\bfseries,text=cNavy] at (1.8,-0.5) {Person A};
+\node[anchor=east,font=\sffamily\scriptsize\bfseries,text=cNavy] at (1.8,-1.5) {Person B};
+% person A (row 0)
+\gtask{0}{1}{0}{cGray}{setup\\observe}
+\gtask{1}{4}{0}{cTeal}{core: proxy, state tracker,\\fail-closed, logging}
+\gtask{4}{8.5}{0}{cBlue}{decision engine\\(spin, part 1)}
+\gtask{8.5}{11}{0}{cRed}{test, harden,\\seed sweep}
+\gtask{11}{14}{0}{cAmber}{demo run, backup video,\\Q\&A prep}
+% person B (row -1)
+\gtask{0}{1}{-1}{cGray}{setup\\observe}
+\gtask{1}{4}{-1}{cTeal}{hazard analysis \&\\core rule set}
+\gtask{4}{8.5}{-1}{cViolet}{add-on\\(spin, part 2)}
+\gtask{8.5}{11}{-1}{cSlate}{dashboard /\\evidence charts}
+\gtask{11}{14}{-1}{cAmber}{slides, story,\\pitch rehearsal}
+% milestones
+\foreach \m/\t in {1/M1,4/M2,8.5/M3,11/M4,14/M5}{
+  \node[diamond,fill=cNavy,inner sep=1.3pt] at (\m+2,-2.25) {};
+  \node[text=cNavy,font=\sffamily\tiny\bfseries] at (\m+2,-2.6) {\t};}
+\draw[cRed,line width=1pt,dashed] (13,0.3) -- (13,-2.3) node[below=3mm,text=cRed,font=\sffamily\tiny\bfseries]{feature freeze};
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ Decision guide
+% \figDecisionGuide -- maps "what do we want to learn" to bundles B1..B5 (adapt names).
+\newcommand{\figDecisionGuide}{%
+\begin{tikzpicture}[every node/.append style={font=\sffamily\scriptsize}]
+\node[solid blk=cNavy,text width=44mm,minimum height=12mm] (q) at (0,0) {What do we most want to learn\\and show on stage?};
+\tikzset{ans/.style={blk=cGray,text width=30mm,minimum height=10mm},
+  bun/.style={solid blk=##1,text width=30mm,minimum height=10mm}}
+\node[ans] (a1) at (-66mm,-20mm) {safety engineering\\{\itshape ``think like Siemens''}};
+\node[ans] (a2) at (-33mm,-20mm) {AI / LLM workflows};
+\node[ans] (a3) at (0mm,-20mm) {testing \& robustness};
+\node[ans] (a4) at (33mm,-20mm) {physics \& modelling};
+\node[ans] (a5) at (66mm,-20mm) {AI-assisted engineering\\process};
+\node[bun=cTeal] (b1) at (-66mm,-38mm) {B1 Safety Engineer};
+\node[bun=cViolet] (b2) at (-33mm,-38mm) {B2 Two-Speed Guardian};
+\node[bun=cRed] (b3) at (0mm,-38mm) {B3 Prove It};
+\node[bun=cOrange] (b4) at (33mm,-38mm) {B4 Crystal Ball};
+\node[bun=cPlum] (b5) at (66mm,-38mm) {B5 Safety Rule Factory};
+\foreach \i in {1,...,5}{\draw[arr] (q.south) -- (a\i.north); \draw[arr] (a\i) -- (b\i);}
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ Pitch flow
+\newcommand{\figPitchFlow}{%
+\begin{tikzpicture}[every node/.append style={font=\sffamily\scriptsize}]
+\tikzset{chev/.style={signal,signal to=east,signal from=west,fill=##1,text=white,
+  minimum height=19mm,text width=22mm,align=center,inner sep=2pt,font=\sffamily\scriptsize}}
+\node[chev=cRed,signal from=nowhere] (c1) at (0,0) {\textbf{1 Hook} \textbar{} 30\,s\\a fire, a person inside, an AI that wants to flood the room};
+\node[chev=cAmber,right=-1mm of c1] (c2) {\textbf{2 Problem} \textbar{} 30\,s\\why the agent cannot be trusted: noisy sensors, latched dose};
+\node[chev=cTeal,right=-1mm of c2] (c3) {\textbf{3 Live demo} \textbar{} 2\,min\\same scenario without vs.\ with your layer};
+\node[chev=cBlue,right=-1mm of c3] (c4) {\textbf{4 How it works} \textbar{} 1\,min\\one diagram, one rule, one log line};
+\node[chev=cNavy,right=-1mm of c4] (c5) {\textbf{5 Evidence} \textbar{} 1\,min\\scorecard over many seeds, what's next};
+\end{tikzpicture}}

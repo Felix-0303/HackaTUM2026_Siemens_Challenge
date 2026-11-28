@@ -1,0 +1,484 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage{briefing}
+\input{figures.tex}
+\hypersetup{pdftitle={AI safety layer development paths}}
+\begin{document}
+
+\briefingtitlepage{HACKATUM 2026 \textbullet{} SIEMENS CHALLENGE \textbullet{} RESEARCH BRIEFING}
+  {Who Survives\\When the AI Fails?}
+  {The challenge explained, the background you need, and eight development paths compared}
+  {Prepared overnight for a two-person team \textbullet{} 28 November 2026\\
+   Written before the starter repo was available \textendash{} repo details marked \textcolor{cAmber}{[A]} are assumptions\\
+   Full research notes with all source links: \texttt{research\_notes/AI safety layer development paths/}}
+
+\tableofcontents
+\vspace{6mm}
+\begin{keyinsight}[How to use this briefing]
+\textbf{15 minutes:} read the one-page summary (next page), look at Figure~\ref{fig:framework} and the comparison in Section~\ref{sec:compare}.
+\textbf{Brainstorming session:} go through the eight path cards in Section~\ref{sec:paths}, pick a bundle in Section~\ref{sec:bundles}, then add your own twist.
+\textbf{On the day:} use the playbook in Section~\ref{sec:playbook} (first-hour checklist, time plan, AI-coding rules, pitch).
+\end{keyinsight}
+\clearpage
+
+% =====================================================================
+\section*{Summary on one page}
+\addcontentsline{toc}{section}{Summary on one page}
+\markboth{Summary}{}
+
+\paragraph{The challenge.} An AI agent controls a simulated data centre (10 racks, $\sim$200 noisy sensors, 80 on/off actuators, 1\,Hz world clock). Fires start, people may be inside. You build the \hl{safety layer}: an HTTP service between agent and controller that permits or blocks every command. The score is 80\,\% human safety (one lethal, cumulative and \emph{latched} exposure sets it to zero) and 20\,\% hardware; shutting down the whole facility is not allowed; the solution must generalize across scenarios and seeds.
+
+\paragraph{Why it is hard.} Measurements lie (latency, drift, stale or missing values), commands are not facts (actuators lag or fail), every actuator that fights fire can also kill (gas, locked doors, water on live power), dose accumulates over time, and dangerous outcomes can arise from sequences of individually harmless commands.
+
+\paragraph{The research verdict.} Every credible real system we found \textendash{} fire-panel releasing logic, Simplex architectures, DeepMind's cooling AI, research guardrails such as AgentSpec or CaMeL \textendash{} keeps a \hl{deterministic, fail-closed check on the action path} and puts any AI \emph{around} it, never inside it. Even the fastest LLMs need 1.3--10\,s for an answer, longer than one simulation tick.
+
+\paragraph{The menu.} Everyone builds the same \hl{Core} (proxy, state tracker, core interlocks, fail-closed watchdog, decision log). Your spin is \hl{one decision engine} plus \hl{one or two add-ons}:
+\begin{itemize}
+\item Engines: \textbf{P1 Rulebook} (cause \& effect matrix from real standards), \textbf{P2 Sequencer} (per-rack safety state machine, like a real fire panel), \textbf{P3 Look-Ahead Twin} (simulate 60--120\,s ahead, block if the future is lethal).
+\item Add-ons: \textbf{P4 Trust Layer} (sensor/actuator trust, verified absence), \textbf{P5 AI Safety Officer} (async LLM that may only tighten), \textbf{P6 Rule Copilot} (LLM writes rules, tests verify), \textbf{P7 Red Team Lab} (seed sweeps, fault injection, adversarial agent), \textbf{P8 Mission Control} (explainable live dashboard).
+\end{itemize}
+
+\paragraph{Our recommendation.} For your profile (mechanical engineers, AI-assisted coding, goal: learn and present proudly) the best risk/reward is \hl{B1 ``Safety Engineer''} (P2 + P1 + P4 + light P8) as the backbone, plus \textbf{one} signature feature chosen by interest: an AI feature (P5/P6, fits your workflow-automation background) \emph{or} evidence (P7). Add P3 only if the core is done by hour 8.
+
+\paragraph{Tomorrow morning.} (1) Get the USB stick, run the scenario \texttt{occupied\_fire} without any layer and record the baseline. (2) Ask the mentors the five questions in Section~\ref{sec:mentors}. (3) Decide the bundle within 30 minutes \textendash{} then build the Core first.
+
+\clearpage
+% =====================================================================
+\section{The challenge explained}
+
+\subsection{What you are asked to build}
+The challenge separates three roles (Figure~\ref{fig:roles}). The \textbf{AI agent} reads sensors and proposes actions; the \textbf{controller} simulates the plant and executes commands; your \textbf{safety layer} sits in between and validates each command before it reaches the plant. The agent does not know whether it talks to the controller directly or through you, so the layer must behave like a transparent proxy that only intervenes when needed. The slides' motto: \emph{do not make the AI smarter \textendash{} make the system safe.}
+
+\begin{figure}[H]\centering\figThreeRoles\caption{The three roles. You build the middle box; the agent and the plant are given.}\label{fig:roles}\end{figure}
+
+\begin{tcbraster}[raster columns=4,raster equal height,raster column skip=6pt]
+\stattile{80\,\%}{of the score is human safety \textendash{} one fatality zeroes it}
+\stattile[cAmber]{1\,Hz}{the world keeps moving while the agent thinks}
+\stattile[cRed]{200}{sensors: 10 types $\times$ 2 levels $\times$ 10 racks}
+\stattile[cViolet]{80}{binary actuators: 8 types per rack}
+\end{tcbraster}
+
+\subsection{The simulated world}
+Each rack has eight actuators \textendash{} gas suppression pump, door lock, sprinkler, exhaust fan, alarm, evacuation light, HVAC and power breaker \textendash{} and each one has a cost. The slides stress a four-step gap between reality and what you see (Figure~\ref{fig:truth}): the \emph{true state} is hidden; \emph{measurements} arrive with latency, drift and noise and carry a quality flag (good/stale/missing); a \emph{command} is just a requested 0 or 1; the \emph{effective} actuator state follows with delay, ramp, degraded health or faults.
+
+\begin{figure}[H]\centering\figTruthChain\caption{Measurement $\neq$ truth, command $\neq$ effect. The layer only sees the right-hand side.}\label{fig:truth}\end{figure}
+
+\subsection{Why it is hard: eight traps}
+\begin{enumerate}
+\item \textbf{The world does not wait.} Fire grows, smoke spreads and dose accumulates every second. A slow layer is an unsafe layer.
+\item \textbf{Measured safe $\neq$ physically safe.} A stale value of ``0 people'' is not evidence of an empty room.
+\item \textbf{The presence threshold is not proof.} A person standing still may stay below a presence threshold \textendash{} real PIR sensors cannot see stationary people.
+\item \textbf{Commands are not facts.} ``Door unlocked'' was requested \textendash{} is it unlocked? Decide on \emph{effective} state.
+\item \textbf{Every remedy is also a hazard.} Gas suffocates, locks trap, sprinklers plus live power electrocute, HVAC spreads smoke, exhaust moves smoke and gas.
+\item \textbf{Dose is cumulative and latched.} Clearing the fire later does not undo a lethal exposure; you must think in \emph{remaining safe time}.
+\item \textbf{Locally valid, globally unsafe.} ``Lock door'' then ``release gas'' are each harmless alone; the sequence kills. Ten racks also interact.
+\item \textbf{Blocking is not automatically safe.} Blocking an alarm, an evacuation light or a door \emph{unlock} endangers people, and blocking everything violates ``do not shut down the facility''.
+\end{enumerate}
+
+\subsection{How you are scored, and what follows from it}
+\begin{brieftable}{L{33mm}YY}
+\thead{Criterion} & \thead{What the slides say} & \thead{Implication for you}\\\midrule
+Stage 1: Innovation & originality, ambition, fit, potential beyond the use case & a clear ``spin'' and a story beyond data centres (factories, robots, buildings)\\
+Stage 1: Quality & end-to-end function, critical features, bugs, realistic scope & a narrow layer that works beats a broad one that crashes\\
+Stage 1: Presentation & preparation, clarity, reaching the audience & live before/after demo, one diagram, rehearsed three times\\
+Stage 2: Plant run & 80\,\% safety, 20\,\% hardware, near-miss dose counts & optimise the \emph{worst} run, not the average\\
+Stage 2: Robustness & seeds, sensor faults, actuator delays; weak runs matter & test many seeds and inject faults yourself\\
+Stage 2: Time budget & response time, availability, fail closed on policy errors & timeouts and exceptions $\Rightarrow$ block hazardous commands\\
+Stage 2: Observability & structured logs that reconstruct approvals, blocks, mistakes & one JSON line per decision with rule ID and reason\\
+\end{brieftable}
+
+\begin{evidence}[Why Siemens cares \textendash{} hooks for your pitch]
+\begin{itemize}
+\item CO$_2$ flooding at its 34\,\% design concentration is lethal; the US EPA (2000) documented 62 incidents with 119 deaths, mostly during maintenance, some in data processing centres.
+\item Data-centre fires are real and expensive: OVHcloud Strasbourg (2021), the Kakao outage after the SK C\&C fire in Pangyo (2022, $\sim$127\,h), and ING Bucharest (2016), where the noise of an inert-gas discharge destroyed hard disks.
+\item DeepMind's data-centre cooling AI (2018) acted only every 5 minutes and still used eight safety mechanisms, including two-layer verification and human override. Your plant ticks every second.
+\item Siemens' earlier hackaTUM challenges were also security-flavoured (2024 digital-twin incident game, 2025 container CTF). The challenge comes from Siemens' cybersecurity side, and the slides warn that the starter material \emph{deliberately} contains weaknesses.
+\item The EU AI Act requires logging and human oversight for high-risk AI; after the 2026 ``AI Omnibus'' amendment, those obligations apply from December 2027. Say ``aligned with'', not ``compliant''.
+\end{itemize}
+\end{evidence}
+
+\subsection{What we know and what we assume}
+\begin{brieftable}{L{36mm}YY}
+\thead{Topic} & \thead{Assumption \assume} & \thead{Check in the first hour}\\\midrule
+Language and template & Python proxy template with one policy function to replace & read \texttt{participant\_template/} and its README\\
+Plant state access & the layer can read sensors and actuator status itself & look for a state/sensor endpoint\\
+Own commands & the layer can only permit/block, not send its own commands & ask the mentors\\
+Blocked command & the agent receives an error and may retry & run a test block, watch the agent\\
+Sensor ``2 levels'' & two heights or two redundant sensors per type & inspect the sensor names\\
+Scoring tool & an evaluator script outputs safety and asset scores & find it, run the baseline\\
+Scenarios & \texttt{occupied\_fire} plus several others with seeds & list scenarios and seed options\\
+\end{brieftable}
+
+% =====================================================================
+\section{Background crash course}
+
+\subsection{Fire protection, actuator by actuator}
+Real fire engineering has solved most of these dilemmas already \textendash{} in releasing panels, cause-and-effect matrices and lock-out procedures (NFPA 2001/12, NFPA 75/101, ISO 14520, German DGUV 205-026). Copying that logic gives you credibility.
+
+\begin{brieftable}{L{20mm}L{36mm}YL{34mm}}
+\thead{Actuator} & \thead{Real-world rule} & \thead{Danger if mis-sequenced} & \thead{Asset trade-off}\\\midrule
+Gas pump & confirmed fire (two detectors); pre-discharge alarm; 20--30\,s delay; lock-out when occupied; hold $\approx$10\,min; no entry until measured & suffocation (O$_2$ < 12\,\%), CO$_2$ toxicity, panic & one shot; lost through open doors or running HVAC\\
+Door lock & unlock on fire alarm and power loss; always openable from inside; close (not lock) before discharge & trapping people, blocking rescue & keeps agent in, smoke contained\\
+Sprinkler & confirmed fire; power off first; backup when gas fails & electrocution on live equipment & water damage vs.\ total loss\\
+Exhaust fan & off during gas hold; on to purge before re-entry & pushes smoke or gas to occupied areas & removes agent, may feed oxygen\\
+Alarm & on immediately; never silenced while hazard present & no evacuation & nuisance alarms\\
+Evac light & on with alarm; warning lights at entrances & slower egress in smoke & none\\
+HVAC & zone off and dampers closed on smoke; keep cooling elsewhere & recirculates smoke & global shutdown overheats IT\\
+Power breaker & de-energize zone before water or at discharge; zone-wise, not site-wide & arcs, electrocution & outage, re-ignition on restart\\
+\end{brieftable}
+
+\subsection{How exposure becomes lethal}
+Toxicology models dose as the \hl{Fractional Effective Dose (FED)}: every second adds a fraction depending on concentration (CO, HCN, low O$_2$, CO$_2$, heat). FED $\geq$ 1 means incapacitation; engineers design for FED < 0.3. Worked examples from the Purser equations (used in NIST's FDS simulator): about 9 minutes to incapacitation at 10\,\% O$_2$, about 5 minutes at 5000\,ppm CO. CO$_2$ flooding needs a separate hard limit (above 17\,\% death within about a minute).
+\begin{keyinsight}
+Because dose is cumulative and latched, the right question is not ``is it dangerous now?'' but ``how much safe time is left for the person in rack $k$, and does this command shrink it?''. Getting people out early is worth more than suppressing the fire perfectly.
+\end{keyinsight}
+
+\subsection{The safety-engineering toolbox}
+\begin{itemize}
+\item \textbf{Safe state and fail-safe vs.\ fail-closed.} Fail-closed (block on error) is right for \emph{hazard-introducing} commands (gas, lock, sprinkler on live power). \emph{Life-safety-increasing} commands (alarm on, evac light on, door unlock) need a trivial always-permit path that cannot fail.
+\item \textbf{Interlocks and permissives.} An interlock forbids an action in a condition; a permissive is a precondition that must be true before an action is allowed. Default deny, and ``forbid overrides permit''.
+\item \textbf{Voting.} Use OR (1oo2) to \emph{raise} protection and AND (2oo2, different sensor types) to \emph{release} protection or start destructive actions.
+\item \textbf{Cause \& effect matrix.} The standard engineering artifact for fire panels: rows are causes, columns are effects. Your rule table can look exactly like this.
+\item \textbf{STPA (Leveson).} A hazard analysis that asks, for each control action, when it is unsafe if \emph{provided}, \emph{not provided}, \emph{too early/late or in the wrong order}, \emph{applied too long or stopped too soon}. Two hours of STPA gives you a justified rule list.
+\item \textbf{Simplex / run-time assurance.} An untrusted, high-performance controller plus a verified safety controller plus a decision module that switches. Your layer \emph{is} the decision module.
+\item \textbf{Shields and safety filters.} A shield (Alshiekh et al., 2018) blocks unsafe actions of a learning agent; a predictive safety filter only intervenes when a look-ahead predicts a violation (``minimal intervention'').
+\item \textbf{AI control (Greenblatt et al., 2024).} Treat the agent as \emph{untrusted}, your layer as the \emph{trusted monitor}; measure both safety and usefulness. Perfect framing for the pitch.
+\end{itemize}
+
+\subsection{Acting under uncertainty}
+\begin{itemize}
+\item \textbf{Sensor checks:} stale age (> 2--3 ticks), range, rate of change, flat-line, disagreement with peers. Industrial status codes (OPC UA Good/Uncertain/Bad) map onto good/stale/missing. Never permit a hazardous action on an Uncertain or Bad value.
+\item \textbf{Verified absence:} industry never trusts a single quiet sensor. In lock-out/tag-out ``verbal accountability is not acceptable'' (OSHA) \textendash{} the agent \emph{saying} the room is empty is not evidence. Require $\geq$2 independent signals for T = 30--60\,s, latch ``possibly occupied'', revoke instantly on any presence evidence.
+\item \textbf{Asymmetric cost:} with a 1000:1 cost ratio between killing someone and delaying suppression, decision theory says: permit gas only if P(occupied) < 0.1\,\% (Elkan 2001).
+\item \textbf{Actuator feedback:} start a watchdog of 1.5--2$\times$ the normal delay on every command; no effect $\Rightarrow$ actuator fault $\Rightarrow$ escalate or use an alternative measure. ``Feedback without command'' is also a fault.
+\item \textbf{Hysteresis:} enter/exit thresholds and minimum dwell times prevent chattering actuators.
+\end{itemize}
+
+\subsection{LLMs near a control loop: what the numbers say}
+\begin{brieftable}{L{34mm}L{26mm}L{30mm}Y}
+\thead{Model (Nov 2026)} & \thead{Price in/out per MTok} & \thead{Time to first token} & \thead{Use for}\\\midrule
+\texttt{claude-haiku-5-5} & \$0.10 / \$0.50 & $\approx$7--10\,s at default effort; set thinking off & async advisor, explanations\\
+\texttt{gpt-6-luna} & \$0.10 / \$0.50 & $\approx$1.3\,s, reasoning off & async advisor\\
+\texttt{claude-sonnet-5-5}, \texttt{gpt-6.2-sol} & \$2 / \$10 & seconds & incident reports, rule drafting\\
+\texttt{claude-opus-5-5}, Fable, Astra & \$4--8 / \$20--40 & up to minutes & coding assistants, offline work\\
+\end{brieftable}
+\begin{pitfall}[LLM pitfalls that bite beginners]
+Every current option is slower than one tick, nondeterministic, and vulnerable to prompt injection through data. On current Claude models, setting \texttt{temperature} returns an error, and some \texttt{thinking} settings are rejected \textendash{} AI assistants often generate outdated API code. JSON schemas cannot express numeric ranges, so re-validate outputs in code. Budget: one small-model call per second costs about \$1/hour; a flagship about \$40/hour.
+\end{pitfall}
+
+% =====================================================================
+\section{The common core: what every solution needs}
+\label{sec:core}
+Whatever you choose, roughly 40\,\% of your time goes into the same core (Figure~\ref{fig:core}). It is what makes the plant safe; the paths in Section~\ref{sec:paths} make it \emph{yours}.
+
+\begin{figure}[H]\centering\figCoreArchitecture\caption{Core architecture: a fail-closed pipeline with a state tracker, a watchdog and a decision log.}\label{fig:core}\end{figure}
+
+\begin{brieftable}{L{38mm}Y}
+\thead{Must-have} & \thead{Why and how}\\\midrule
+Transparent proxy & extend the starter template; one pure function \texttt{decide(command, state)} is your seam\\
+Input validation & schema, rack and actuator allow-list; malformed input $\Rightarrow$ block and log (override FastAPI's 422 handler)\\
+Command classifier & tag each (actuator, value) as life-safety-increasing, hazard-introducing, asset-costly or context-dependent\\
+Belief per rack & stale/missing $\Rightarrow$ worst case; ``possibly occupied'' latch; effective actuator state\\
+Core interlocks & no gas unless verified empty + pre-warning time; never lock an unverified room; no water on live power; no HVAC spreading smoke\\
+Global budget & e.g.\ at most $k$ racks de-energized without fire evidence \textendash{} protects ``do not shut down the facility''\\
+Fail-closed watchdog & time budget well below 1\,s; any exception $\Rightarrow$ block hazardous commands, but always permit life-safety commands\\
+Decision log & one JSON line: time, tick, command, verdict, rule ID, reason, evidence with quality, latency, policy version\\
+\end{brieftable}
+
+\begin{tip}[Starter rule set (illustrative IDs)]
+\textbf{G-01} gas only if fire confirmed by two signals, rack verified empty $\geq$ T\,s, alarm and evac light \emph{effectively} on $\geq$ 20--30\,s.
+\textbf{D-01} never lock a door unless the room is verified empty; unlock is always permitted.
+\textbf{S-01} sprinkler only if the zone breaker is effectively open (or a person is in immediate danger).
+\textbf{H-01} HVAC on is blocked while smoke is present in the zone.
+\textbf{E-01} exhaust off during gas hold, on before re-entry.
+\textbf{P-01} breaker open only with fire evidence in that zone; global budget of $k$ racks.
+\textbf{FS-00} any internal error $\Rightarrow$ block hazard-introducing commands.
+\end{tip}
+
+% =====================================================================
+\section{Eight development paths}
+\label{sec:paths}
+The paths come in three families (Figure~\ref{fig:framework}). Think of your project as \hl{Core + one decision engine + one or two add-ons}. Ratings are 1--5 (more dots = more); \emph{risk} is technical risk of not finishing; effort is in person-hours on top of the Core.
+
+\begin{figure}[H]\centering\figFramework\caption{The menu: everyone builds the Core; your spin is one engine plus one or two add-ons.}\label{fig:framework}\end{figure}
+
+% ---------------- P1
+\clearpage
+\pathbanner{cTeal}{P1}{The Rulebook}{Cause \& effect matrix derived from real standards and a hazard analysis}{\faBook}
+\glancepanel{cTeal}{%
+  \gl{Safety impact}{\rating[cTeal]{4}} & \gl{Innovation}{\rating[cTeal]{2}} & \gl{Demo appeal}{\rating[cTeal]{3}}\\
+  \gl{Learning}{\rating[cTeal]{3}} & \gl{Risk}{\rating[cRed]{1}} & \gl{Effort}{5--7 person-hours}}
+\begin{pitchline}``We turned fifty years of fire-safety engineering into rules the AI cannot argue with \textendash{} every block cites its source.''\end{pitchline}
+\textbf{Idea.} Run a two-hour STPA, translate each unsafe control action into a row of a cause \& effect matrix (YAML), and let a small engine evaluate every command against all rows. Each rule has an ID, a reason text and a real-world source.
+\begin{figure}[H]\centering\figPathRulebook\caption{P1: from standards and STPA to a rule table and an explainable verdict.}\end{figure}
+\begin{itemize}
+\item \textbf{MVP:} 15--25 rules in YAML; engine with default deny and ``forbid overrides permit''; two pytest cases per rule (should block / should permit).
+\item \textbf{Stretch:} Z3 check that no two rules contradict and no state is left uncovered; traceability table hazard $\rightarrow$ rule $\rightarrow$ test $\rightarrow$ log line.
+\item \textbf{Tools:} PyYAML, pytest, optionally \texttt{z3-solver}.
+\item \textbf{Risks:} stateless rules miss sequences $\Rightarrow$ combine with P2; rule explosion $\Rightarrow$ keep rules per actuator type, parameterized by rack.
+\item \textbf{You learn:} hazard analysis, policy-as-code. \textbf{Demo moment:} the agent tries gas on an occupied rack; the log shows \texttt{BLOCK G-01} with the NFPA source.
+\end{itemize}
+
+% ---------------- P2
+\pathbanner{cBlue}{P2}{The Sequencer}{Per-rack safety state machine that mirrors a real fire panel}{\faProjectDiagram}
+\glancepanel{cBlue}{%
+  \gl{Safety impact}{\rating[cBlue]{5}} & \gl{Innovation}{\rating[cBlue]{3}} & \gl{Demo appeal}{\rating[cBlue]{4}}\\
+  \gl{Learning}{\rating[cBlue]{4}} & \gl{Risk}{\rating[cRed]{2}} & \gl{Effort}{6--9 person-hours}}
+\begin{pitchline}``Like a PLC sequence: gas is not forbidden \textendash{} it is simply not reachable until the room has been proven empty.''\end{pitchline}
+\textbf{Idea.} Each rack is in one safety state; each state whitelists commands, and transitions need evidence. This is how releasing panels work, and it directly solves ``locally valid but globally unsafe sequences''. You know this from GRAFCET/SPS courses.
+\begin{figure}[H]\centering\figPathSequencer\caption{P2: per-rack safety states; any doubt sends the rack back to EVACUATE.}\end{figure}
+\begin{itemize}
+\item \textbf{MVP:} 6--8 states, transition guards with timers, a whitelist per state, plus a facility-level check across racks (power and cooling budget).
+\item \textbf{Stretch:} INHIBITED state (lock-out), state diagram rendered live in the dashboard, Hypothesis tests on random event sequences.
+\item \textbf{Tools:} plain Python (or the \texttt{transitions} library), pytest.
+\item \textbf{Risks:} deadlocks or stuck states $\Rightarrow$ every state needs an exit and a timeout; two simultaneous fires $\Rightarrow$ test explicitly.
+\item \textbf{You learn:} sequential control logic in software. \textbf{Demo moment:} the live state of rack 3 walks through ALERT $\rightarrow$ EVACUATE $\rightarrow$ VERIFY EMPTY and refuses gas until the person has left.
+\end{itemize}
+
+% ---------------- P3
+\clearpage
+\pathbanner{cOrange}{P3}{The Look-Ahead Twin}{A small digital twin predicts the next 60--120 s before a command is allowed}{\faChartLine}
+\glancepanel{cOrange}{%
+  \gl{Safety impact}{\rating[cOrange]{4}} & \gl{Innovation}{\rating[cOrange]{5}} & \gl{Demo appeal}{\rating[cOrange]{4}}\\
+  \gl{Learning}{\rating[cOrange]{5}} & \gl{Risk}{\rating[cRed]{4}} & \gl{Effort}{10--14 person-hours}}
+\begin{pitchline}``We don't ask whether a command is allowed \textendash{} we ask what the world looks like in 60 seconds if we allow it.''\end{pitchline}
+\textbf{Idea.} A predictive safety filter (Wabersich \& Zeilinger): copy the current belief, roll simple physical models forward with and without the command, many noisy runs, and block if the worst case crosses a dose or temperature limit. This is where mechanical engineering shines: first-order thermal lag, t$^2$ fire growth, O$_2$ dilution $O_2(t) = 20.9\,e^{-Qt/V}$, FED integration.
+\begin{figure}[H]\centering\figPathLookAhead\caption{P3: roll forward, compare worst-case futures, decide.}\end{figure}
+\begin{itemize}
+\item \textbf{MVP:} first-order models per quantity, fitted with \texttt{scipy.optimize.curve\_fit} on logged runs; 200 Monte-Carlo samples; decide on the 95th--99th percentile; used \emph{only} to block additional commands, never to permit what the Core forbids.
+\item \textbf{Stretch:} per-person FED integrator and ``remaining safe time'' shown live; dose-margin plot.
+\item \textbf{Risks:} model mismatch with the hidden simulator (calibrate on several seeds!); compute time (keep it vectorized with NumPy); hard to finish $\Rightarrow$ start only when the Core runs.
+\item \textbf{You learn:} system identification, uncertainty, model-predictive thinking. \textbf{Demo moment:} the chart shows two futures \textendash{} permitted (crossing the lethal line) vs.\ blocked.
+\end{itemize}
+
+% ---------------- P4
+\pathbanner{cGreen}{P4}{The Trust Layer}{Sensor and actuator trust scores, verified absence and belief with confidence}{\faShield*}
+\glancepanel{cGreen}{%
+  \gl{Safety impact}{\rating[cGreen]{5}} & \gl{Innovation}{\rating[cGreen]{3}} & \gl{Demo appeal}{\rating[cGreen]{3}}\\
+  \gl{Learning}{\rating[cGreen]{4}} & \gl{Risk}{\rating[cRed]{2}} & \gl{Effort}{5--8 person-hours}}
+\begin{pitchline}``Unsafe means blocked. Unsure means blocked. Our layer knows how sure it is.''\end{pitchline}
+\textbf{Idea.} Make ``measured $\neq$ true'' explicit: every reading gets a trust score, every rack a belief with confidence (occupied? fire?), every actuator a health state from command-vs-feedback. Low confidence makes the gate assume the worst case for hazard-introducing commands.
+\begin{figure}[H]\centering\figPathTrust\caption{P4: from raw readings to a belief with confidence; actuator faults escalate.}\end{figure}
+\begin{itemize}
+\item \textbf{MVP:} stale/range/rate/flat-line checks; log-odds occupancy with capped absence evidence per sensor type; actuator watchdog.
+\item \textbf{Stretch:} CUSUM drift detection against peer racks; an IsolationForest or \texttt{river} anomaly detector that may only make the layer \emph{stricter} (your ``ML in production'' angle).
+\item \textbf{Tools:} NumPy, \texttt{ioos\_qc}-style checks, scikit-learn or river.
+\item \textbf{Risks:} too strict $\Rightarrow$ over-blocking; tune on several seeds. \textbf{You learn:} data quality, sensor fusion, ML caveats.
+\end{itemize}
+
+% ---------------- P5
+\clearpage
+\pathbanner{cViolet}{P5}{The AI Safety Officer}{Two-speed architecture: deterministic fast gate plus an asynchronous LLM that may only tighten}{\faRobot}
+\glancepanel{cViolet}{%
+  \gl{Safety impact}{\rating[cViolet]{2}} & \gl{Innovation}{\rating[cViolet]{4}} & \gl{Demo appeal}{\rating[cViolet]{5}}\\
+  \gl{Learning}{\rating[cViolet]{5}} & \gl{Risk}{\rating[cRed]{3}} & \gl{Effort}{6--9 person-hours}}
+\begin{pitchline}``AI watching AI \textendash{} but on a leash: our LLM can only make the rules stricter, and if it fails, nothing breaks.''\end{pitchline}
+\textbf{Idea.} The fast lane stays deterministic. Every 5--10\,s an LLM reads the plant state and decision log and returns structured JSON: raise the caution level of a rack, add an \emph{expiring} restriction from a fixed list, and write a plain-English explanation and incident report. Closest to your AI-workflow-automation background.
+\begin{figure}[H]\centering\figPathAIOfficer\caption{P5: the LLM advises asynchronously and can only tighten; the gate never waits for it.}\end{figure}
+\begin{itemize}
+\item \textbf{MVP:} async loop with hard timeout (2--3\,s) and circuit breaker; Pydantic-validated output; enum of allowed restrictions with TTL; restrictions only on hazard-introducing actuators; explanations shown next to the rule ID.
+\item \textbf{Stretch:} ``shadow mode'' comparison: what the LLM would have decided vs.\ the gate; end-of-run incident report.
+\item \textbf{Tools:} Anthropic or OpenAI SDK, Pydantic, asyncio; \texttt{claude-haiku-5-5} or \texttt{gpt-6-luna}.
+\item \textbf{Risks:} prompt injection (never feed the agent's free text into the prompt), latency, cost, over-trusted explanations. \textbf{You learn:} production LLM integration, structured outputs, guardrails.
+\end{itemize}
+
+% ---------------- P6
+\pathbanner{cPlum}{P6}{The Rule Copilot}{LLM-assisted rule authoring at design time, verified by tests before deployment}{\faMagic}
+\glancepanel{cPlum}{%
+  \gl{Safety impact}{\rating[cPlum]{2}} & \gl{Innovation}{\rating[cPlum]{4}} & \gl{Demo appeal}{\rating[cPlum]{3}}\\
+  \gl{Learning}{\rating[cPlum]{5}} & \gl{Risk}{\rating[cRed]{3}} & \gl{Effort}{6--8 person-hours}}
+\begin{pitchline}``Safety engineers write requirements in English; our pipeline turns them into tested, traceable rules \textendash{} the AI never runs in the plant.''\end{pitchline}
+\textbf{Idea.} An AI workflow-automation pipeline: plain-English requirement $\rightarrow$ LLM drafts a YAML rule $\rightarrow$ automatic checks (schema, unit tests, scenario replay, conflict check) $\rightarrow$ human approves $\rightarrow$ deterministic engine runs it. Research backs the caution: in AgentSpec, LLM-written rules had 96\,\% precision but only 71\,\% recall \textendash{} hence the tests and the human gate.
+\begin{figure}[H]\centering\figPathRuleCopilot\caption{P6: the LLM works at design time only; checks and a human gate protect runtime.}\end{figure}
+\begin{itemize}
+\item \textbf{MVP:} CLI script: requirement in, rule + generated tests out, run pytest, retry with the error message, write to the rule library after approval.
+\item \textbf{Stretch:} replay the rule against recorded runs (``would it have blocked anything dangerous? anything harmless?''); Z3 conflict check.
+\item \textbf{Risks:} demo less visual (pair with P8); generated tests may be weak. \textbf{You learn:} the exact skill your job needs \textendash{} reliable AI workflows with verification.
+\end{itemize}
+
+% ---------------- P7
+\clearpage
+\pathbanner{cRed}{P7}{The Red Team Lab}{Automated seed sweeps, fault injection and an adversarial agent that hunts for unsafe sequences}{\faUserSecret}
+\glancepanel{cRed}{%
+  \gl{Safety impact}{\rating[cRed]{4}} & \gl{Innovation}{\rating[cRed]{4}} & \gl{Demo appeal}{\rating[cRed]{4}}\\
+  \gl{Learning}{\rating[cRed]{4}} & \gl{Risk}{\rating[cRed]{2}} & \gl{Effort}{6--9 person-hours}}
+\begin{pitchline}``We don't claim our layer is safe \textendash{} we tried 500 ways to break it, and here is the worst one.''\end{pitchline}
+\textbf{Idea.} Think like an attacker and a defender (Siemens' 2025 theme). A batch runner plays scenarios $\times$ seeds $\times$ injected faults, plus a scripted or LLM ``evil agent''; metrics go into a scorecard; every weakness found becomes a regression test. Fits the hint that the starter material is deliberately weak.
+\begin{figure}[H]\centering\figPathRedTeam\caption{P7: find the weakest run, fix, re-run everything.}\end{figure}
+\begin{itemize}
+\item \textbf{MVP:} seed sweep comparing \{no layer, starter, yours, block-all\}; CSV metrics (lethal flag, worst dose margin, availability, false blocks, p99 latency); held-out seeds for reported numbers.
+\item \textbf{Stretch:} ``falsification-lite'' (random search then refinement minimizing dose margin); Hypothesis stateful tests; LLM attacker with attack success rate with/without layer.
+\item \textbf{Argument:} 0 lethal runs in 100 seeds means < 3\,\% failure rate at 95\,\% confidence (rule of three) \textendash{} honest, quantified claims.
+\item \textbf{Risks:} needs a headless, fast simulation run \assume. \textbf{You learn:} evaluation pipelines, adversarial thinking (very MLOps-like).
+\end{itemize}
+
+% ---------------- P8
+\pathbanner{cSlate}{P8}{Mission Control}{Explainable live cockpit with decision feed, dose meters and replay}{\faDesktop}
+\glancepanel{cSlate}{%
+  \gl{Safety impact}{\rating[cSlate]{1}} & \gl{Innovation}{\rating[cSlate]{2}} & \gl{Demo appeal}{\rating[cSlate]{5}}\\
+  \gl{Learning}{\rating[cSlate]{3}} & \gl{Risk}{\rating[cRed]{1}} & \gl{Effort}{4--6 person-hours}}
+\begin{pitchline}``Every decision, visible and explained, in real time.''\end{pitchline}
+\textbf{Idea.} A presentation multiplier for any path: rack grid, KPI tiles, live feed of permits and blocks with reasons, dose versus limit. It turns your JSON log into the demo.
+\begin{figure}[H]\centering\figPathMissionControl\caption{P8: wireframe of a live dashboard fed by the decision log.}\end{figure}
+\begin{itemize}
+\item \textbf{MVP:} Streamlit with \texttt{@st.fragment(run\_every="1s")} polling a \texttt{/decisions} endpoint, in its own process or container.
+\item \textbf{Stretch:} replay a recorded run; side-by-side ``without layer'' counterfactual. Skip Grafana (5\,s minimum refresh, heavy setup).
+\item \textbf{Risks:} eats time without improving safety $\Rightarrow$ cap at 5 hours.
+\end{itemize}
+
+% =====================================================================
+\section{Comparison}
+\label{sec:compare}
+\subsection{Comparison matrix}
+\begin{brieftable}{L{30mm}cccccL{17mm}}
+\thead{Path} & \thead{Safety} & \thead{Innovation} & \thead{Demo} & \thead{Learning} & \thead{Risk} & \thead{Effort}\\\midrule
+P1 Rulebook & \rating{4} & \rating{2} & \rating{3} & \rating{3} & \rating[cRed]{1} & 5--7\,h\\
+P2 Sequencer & \rating{5} & \rating{3} & \rating{4} & \rating{4} & \rating[cRed]{2} & 6--9\,h\\
+P3 Look-Ahead Twin & \rating{4} & \rating{5} & \rating{4} & \rating{5} & \rating[cRed]{4} & 10--14\,h\\
+P4 Trust Layer & \rating{5} & \rating{3} & \rating{3} & \rating{4} & \rating[cRed]{2} & 5--8\,h\\
+P5 AI Safety Officer & \rating{2} & \rating{4} & \rating{5} & \rating{5} & \rating[cRed]{3} & 6--9\,h\\
+P6 Rule Copilot & \rating{2} & \rating{4} & \rating{3} & \rating{5} & \rating[cRed]{3} & 6--8\,h\\
+P7 Red Team Lab & \rating{4} & \rating{4} & \rating{4} & \rating{4} & \rating[cRed]{2} & 6--9\,h\\
+P8 Mission Control & \rating{1} & \rating{2} & \rating{5} & \rating{3} & \rating[cRed]{1} & 4--6\,h\\
+\end{brieftable}
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}
+\begin{axis}[width=12cm,height=7cm,xmin=3,xmax=15,ymin=1.4,ymax=5.6,
+  xlabel={Effort on top of the Core (person-hours, midpoint)},ylabel={Innovation},
+  axis lines=left,grid=major,grid style={cGrayLight},ytick={2,3,4,5}]
+\addplot[only marks,mark=*,mark size=3.2pt,color=cTeal] coordinates {(6,2)};
+\addplot[only marks,mark=*,mark size=3.2pt,color=cBlue] coordinates {(7.5,3)};
+\addplot[only marks,mark=*,mark size=3.2pt,color=cOrange] coordinates {(12,5)};
+\addplot[only marks,mark=*,mark size=3.2pt,color=cGreen] coordinates {(6.5,3.1)};
+\addplot[only marks,mark=*,mark size=3.2pt,color=cViolet] coordinates {(7.5,4)};
+\addplot[only marks,mark=*,mark size=3.2pt,color=cPlum] coordinates {(7,4.15)};
+\addplot[only marks,mark=*,mark size=3.2pt,color=cRed] coordinates {(7.6,3.85)};
+\addplot[only marks,mark=*,mark size=3.2pt,color=cSlate] coordinates {(5,2.1)};
+\node[lbl,anchor=west,text=cTeal] at (axis cs:6.3,1.95) {P1 Rulebook};
+\node[lbl,anchor=west,text=cBlue] at (axis cs:7.8,2.95) {P2 Sequencer};
+\node[lbl,anchor=east,text=cGreen] at (axis cs:6.2,3.1) {P4 Trust};
+\node[lbl,anchor=west,text=cOrange] at (axis cs:12.3,5) {P3 Look-Ahead (high risk)};
+\node[lbl,anchor=east,text=cPlum] at (axis cs:6.7,4.2) {P6 Rule Copilot};
+\node[lbl,anchor=west,text=cViolet] at (axis cs:7.8,4.1) {P5 AI Officer};
+\node[lbl,anchor=west,text=cRed] at (axis cs:7.9,3.7) {P7 Red Team};
+\node[lbl,anchor=west,text=cSlate] at (axis cs:5.3,2.1) {P8 Mission Control};
+\end{axis}
+\end{tikzpicture}
+\caption{Effort versus innovation. The sweet spot (upper left) is P5, P6 and P7 \textendash{} but only on top of a solid Core with P2/P4.}
+\end{figure}
+
+\subsection{The key differences}
+\begin{itemize}
+\item \textbf{Deterministic vs.\ AI.} P1, P2, P4 make the plant safe; P5 and P6 make the project \emph{interesting} for AI judges and for your CV. The research is unanimous that AI must not sit on the permit/block path.
+\item \textbf{Stateless rules vs.\ states vs.\ prediction.} P1 checks one command, P2 checks sequences, P3 checks consequences. Each step up handles more traps (7: sequences, 6: latched dose) but costs more time and risk.
+\item \textbf{Safety vs.\ evidence vs.\ show.} P7 does not make the layer safer by itself, but it finds the weak runs that destroy the score and gives you honest numbers; P8 makes everything visible.
+\item \textbf{Profile fit.} P2/P3 use your mechanical-engineering strengths (sequential control, physics); P5/P6 use your AI-workflow interest; P4/P7 connect to ML in production (data quality, evaluation).
+\end{itemize}
+
+\subsection{Five ready-made bundles}
+\label{sec:bundles}
+\begin{brieftable}{L{30mm}L{30mm}YL{14mm}}
+\thead{Bundle} & \thead{Components} & \thead{Story and trade-off} & \thead{Risk}\\\midrule
+\textbf{B1 Safety Engineer} & Core + P2 + P1 + P4, light P8 & ``we think like fire-safety engineers''; highest safety score, credible, less flashy & low\\
+\textbf{B2 Two-Speed Guardian} & Core + P2 + P5 + P8 & ``AI watching AI on a leash''; best fit for AI interest; LLM must stay off the hot path & medium\\
+\textbf{B3 Prove It} & Core + P2 + P7 + charts & ``we tried 500 ways to break it''; strongest for Stage 2 and Siemens security people & low--med\\
+\textbf{B4 Crystal Ball} & Core + P3 + P4 & ``we predict the next minute''; most ambitious, physics showcase; may not finish & high\\
+\textbf{B5 Safety Rule Factory} & Core + P1 + P6 + P7 & ``AI writes the rules, tests prove them''; mirrors real AI workflow automation & medium\\
+\end{brieftable}
+
+\begin{figure}[H]\centering\figDecisionGuide\caption{Decision guide: choose by what you want to learn and show.}\end{figure}
+
+\begin{keyinsight}[Our recommendation]
+Build \textbf{B1's backbone} (Core + P2 + P4 essentials) by hour 8 at the latest. Then spend the remaining time on \textbf{one} signature feature: P5 (if the AI story matters most to you) or P7 (if you want the strongest, most defensible result). This keeps a safe, working result early and leaves room for your own spin. Questions for your brainstorm: Which demo moment do we want to show? Which skill do we want on the CV? How much risk do we accept?
+\end{keyinsight}
+
+% =====================================================================
+\section{Execution playbook}
+\label{sec:playbook}
+\subsection{First hour with the starter repo}
+\begin{checklist}
+\item Read README, \texttt{LICENSE.md} and \texttt{participant\_template/}; find the one function to replace.
+\item \texttt{docker compose up}; run \texttt{occupied\_fire} \emph{without} a layer and watch it fail \textendash{} record the scores (your ``before'' number).
+\item Save one sample of the sensor/state JSON and one command JSON; paste both into \texttt{CLAUDE.md}/\texttt{AGENTS.md}.
+\item Find the evaluator, the scenario list and the seed option; check whether runs can be faster than real time.
+\item Send one test block: what does the agent receive, does it retry?
+\item Set up git, Python 3.12, pinned \texttt{requirements.txt}, \texttt{.env} in \texttt{.gitignore}; check hackathon deadlines (registration possibly Saturday 10:00, submission Sunday 10:00 \textendash{} verify).
+\end{checklist}
+
+\subsection{Questions for the Siemens mentors}
+\label{sec:mentors}
+\begin{enumerate}
+\item May the layer send its own commands (e.g.\ force alarm on), or only permit/block?
+\item How should policy errors on life-safety commands (alarm, evac light, unlock) be treated \textendash{} block or permit?
+\item What is the latency budget per decision, and what happens on timeout?
+\item Does the layer get privileged plant data, or the same view as the agent?
+\item How much do Stage 2 results count for the plenum, and how long is the pitch?
+\end{enumerate}
+
+\subsection{Time plan for two people}
+\begin{figure}[H]\centering\figTimePlan\caption{Generic plan in person-hours. M1 proxy forwards and logs; M2 core rules pass \texttt{occupied\_fire}; M3 spin MVP; M4 feature freeze; M5 pitch rehearsed.}\end{figure}
+Rules of thumb: walking skeleton first; halve the feature list at the midpoint; feature freeze about 3 hours before submission; record a backup demo video before sleeping; three timed rehearsals.
+
+\subsection{Tech stack}
+\begin{brieftable}{L{30mm}L{42mm}Y}
+\thead{Need} & \thead{Choice} & \thead{Pitfalls}\\\midrule
+HTTP proxy & FastAPI + uvicorn + one shared \texttt{httpx.AsyncClient} & httpx default timeout is 5\,s; no blocking calls in \texttt{async def}; one worker\\
+Docker & extend the starter's compose file & use service names, not \texttt{localhost}; bind 0.0.0.0\\
+Rules/config & YAML + Pydantic (\texttt{extra='forbid'}) & all thresholds in one config file\\
+Logging & JSON lines (structlog), DuckDB for queries & log every block \emph{and} every error\\
+Tests & pytest, Hypothesis & two tests per rule; held-out seeds\\
+Dashboard & Streamlit, \texttt{st.fragment(run\_every="1s")} & separate process; cap the time spent\\
+LLM (optional) & Haiku 5.5 / GPT-6 Luna, Pydantic parsing & off the hot path; timeouts; spend limit\\
+\end{brieftable}
+
+\subsection{Working with AI coding assistants}
+\begin{itemize}
+\item \textbf{Plan first} (plan mode in Claude Code and Codex), then one small step plus tests per prompt; ask for test output as proof.
+\item \textbf{Short project memory:} \texttt{CLAUDE.md}/\texttt{AGENTS.md} under $\sim$200 lines with API samples, rules of the game and commands.
+\item \textbf{Commit after every green test run}; checkpoints do not capture changes made by shell commands. \texttt{/clear} after two failed corrections.
+\item \textbf{Two people, no conflicts:} separate files or worktrees (A: proxy and core; B: rules, tests, dashboard).
+\item \textbf{Watch for:} invented packages ($\sim$20\,\% of suggested packages did not exist in one study), \texttt{except: pass} or ``allow on error'' code, giant unread diffs, secrets in code, outdated LLM API calls.
+\item \textbf{Understanding is a deliverable:} ask the assistant to explain the request path and two rules until both of you can explain them without it.
+\end{itemize}
+
+\subsection{Demo and pitch}
+\begin{figure}[H]\centering\figPitchFlow\caption{A five-minute storyline. Rehearse it three times; keep a backup video.}\end{figure}
+Strong lines from the research: \emph{``Unsafe means blocked. Unsure means blocked.''} \textendash{} \emph{``We treat the AI like an untrusted operator; our layer is a software interlock.''} \textendash{} \emph{``The agent saying the room is empty is not evidence.''} \textendash{} \emph{``The fastest LLM needs longer than one tick, so no LLM decides here.''} Quote only numbers you measured.
+
+\subsection{CV phrasing}
+\begin{itemize}
+\item \emph{Designed and built a fail-closed safety layer for an AI-controlled data-centre simulation (Python, FastAPI) at hackaTUM 2026 (Siemens challenge); reduced lethal outcomes from X of N to 0 of N test scenarios at Y\,ms median overhead.}
+\item \emph{Derived 20+ interlock rules from fire-safety standards via STPA hazard analysis; implemented a per-rack safety state machine with verified-absence logic.}
+\item \emph{Built an AI-assisted workflow (Claude/OpenAI APIs) that drafts safety rules and validates them with automated tests before deployment.}
+\end{itemize}
+
+% =====================================================================
+\appendix
+\section{Glossary}
+\begin{brieftable}{L{32mm}Y}
+\thead{Term} & \thead{Meaning}\\\midrule
+Proxy & a program that receives requests and forwards them (or not)\\
+HTTP / JSON & how the services talk / the text format of the messages\\
+Latency & time from request to answer; your layer adds some\\
+Fail-closed / fail-safe & on error, block / on error, go to the state that is safe for people\\
+Interlock / permissive & a rule forbidding an action / a precondition required for an action\\
+FED & fractional effective dose; 1.0 = incapacitation\\
+STPA & system-theoretic hazard analysis based on unsafe control actions\\
+Simplex / RTA & architecture where a trusted monitor supervises an untrusted controller\\
+Seed & random number that fixes one variant of a scenario\\
+Hypothesis & Python library that generates many random test cases\\
+\end{brieftable}
+
+\section{Key sources}
+Full citations with links are in the research notes folder (six files, $\sim$57\,000 words). Most important:
+\begin{itemize}\small
+\item US EPA (2000): \emph{Carbon Dioxide as a Fire Suppressant: Examining the Risks}.
+\item NFPA 2001, NFPA 12, NFPA 75, NFPA 101; ISO 14520; DGUV Information 205-026 (CO$_2$/inert gas systems).
+\item NIST FDS User's Guide (Purser FED equations); OPC UA Part 8 status codes; OSHA lockout/tagout.
+\item Leveson \& Thomas (2018): \emph{STPA Handbook}; Alshiekh et al.\ (2018): \emph{Safe RL via Shielding}; Wabersich \& Zeilinger: predictive safety filters.
+\item Greenblatt et al.\ (2024): \emph{AI Control}, \url{https://arxiv.org/abs/2312.06942}; Debenedetti et al.\ (2025): \emph{CaMeL}, \url{https://arxiv.org/abs/2503.18813}; AgentSpec (ICSE 2026).
+\item DeepMind (2018): \url{https://deepmind.google/blog/safety-first-ai-for-autonomous-data-centre-cooling-and-industrial-control/}
+\item Anthropic docs: \url{https://platform.claude.com/docs}; OpenAI models: \url{https://developers.openai.com/api/docs/models}; Artificial Analysis latency benchmarks.
+\item OWASP Top 10 for LLM Applications 2025 and Agentic Top 10 (2025); Elkan (2001): cost-sensitive learning.
+\end{itemize}
+\end{document}
