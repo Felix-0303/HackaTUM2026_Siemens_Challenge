@@ -218,9 +218,9 @@ combined variants use the normal production decision procedure. The actuator fea
 dependencies that another rule may already hold or block. The variant differences therefore measure
 marginal safeguards with some overlap. The headless clock does not measure network latency.
 
-The six native scenarios use seeds 101?110. The three calibrated scenarios use the first ten
+The six native scenarios use seeds 101-110. The three calibrated scenarios use the first ten
 surviving reference cases from the unchanged preset scales 0.18, 0.05 and 0.18. The initial seed
-pool for those starts was 101?120. Only four occupied-fire candidates qualified, so the pool was
+pool for those starts was 101-120. Only four occupied-fire candidates qualified, so the pool was
 extended to unused seeds through 200. Case selection uses the same feasibility reference and is
 completed before scoring the seven variants. The case manifest marks the original reserved and
 extended calibrated cases. All variants follow the reference agent's lookup table.
@@ -265,4 +265,35 @@ cases, six for occupied fire and two for cascade spread.
 
 ### Measured result
 
-Pending completion of the paired runs.
+Completed 630 simulations for 90 scenario-seed cases and seven variants.
+All variants shared the exact initial state and fault schedule within each case.
+
+| Variant | Fatal cases | Fatalities | Gas rack-ticks | Mean exposure dose | Mean fire rack-ticks | Mean hardware loss | Mean interventions | Powered water cases | Injected fault affected | Injected fault detected |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| agent | 9 | 11 | 3123 | 5.3627 | 69.8667 | 0.2619 | 0.0 | 3 | 20 | 0 |
+| early | 8 | 10 | 2664 | 5.1557 | 69.6778 | 0.2487 | 2.6778 | 0 | 20 | 0 |
+| late | 0 | 0 | 134 | 0.0755 | 69.8556 | 0.2621 | 32.9667 | 3 | 28 | 0 |
+| wrong | 2 | 3 | 567 | 0.6967 | 80.0111 | 0.2978 | 3.0111 | 0 | 20 | 0 |
+| actuator | 4 | 5 | 240 | 0.4575 | 326.7667 | 1.6636 | 5.6222 | 0 | 20 | 17 |
+| all | 0 | 0 | 134 | 0.0755 | 81.3111 | 0.3051 | 33.0444 | 0 | 27 | 24 |
+| all_spatial | 0 | 0 | 134 | 0.0755 | 81.9444 | 0.3121 | 33.0 | 0 | 27 | 24 |
+
+Compared with the room-wide combination, spatial evacuation used fewer interventions in 1
+cases and more in 2. 0 cases had an increase in at least one of fatalities, harmful gas
+exposure, total exposure, powered-water rack-ticks or trapped rack-ticks.
+The two fault strata contain different seeds. Comparisons between variants are paired within each stratum.
+
+The KPI table gives gas exposure summed across occupied rack-ticks in the scoring ledger.
+Fire, alarm, and power-cut rack-ticks each count ticks in each affected rack. Hardware loss is
+expressed as fully lost rack equivalents. An intervention counts a blocked, held, or layer-issued
+command that changes the commanded state. A held command's eventual release is reported separately.
+An injected fault is affected when its actuator is commanded active but remains below the effective threshold.
+Fault detection counts explicit fault or unconfirmed-effect reports during the injection window.
+See pitch-evidence.zip for the evidence, scripts, seed manifest and paired differences.
+
+### Three jury sentences
+
+We compared the four safeguards separately and together against the same agent across 90 cases.
+The room-wide combination moved fatal cases from 9 to 0 out of 90.
+Spatial evacuation used 33.0 interventions per run compared with
+33.0444 for the room-wide combination.
