@@ -20,11 +20,13 @@ from urllib3.util import Timeout
 
 from .contract import ACTUATOR_TYPES, Command, Decision
 from .log import DecisionLog
-from .perception import RackPerception
+from .perception import POSITIONS, RackPerception, prioritized_racks, sensor_sample
 from .perception_config import (
     CONTROLLER_TIMEOUT_SECONDS,
     MAX_SNAPSHOT_AGE_SECONDS,
     POLL_INTERVAL_SECONDS,
+    POWER_CONFIRM_TICKS,
+    SPRINKLER_POWER_LIMIT,
 )
 
 
@@ -186,6 +188,68 @@ def is_life_safety(command):
     return (command.actuator, command.value) in LIFE_SAFETY
 
 
+class SprinklerPowerGuard:
+    """Use measured power as well as the breaker position to interlock water."""
+
+    def __init__(self):
+        self.tick = None
+        self.confirmed = {}
+        self.unsafe = {}
+
+    def observe(self, racks, readings, quality, tick):
+        follows_previous = self.tick is not None and tick == self.tick + 1
+        confirmed, unsafe = {}, {}
+        for rack in racks.values():
+            reason = self.unsafe_power(rack, readings, quality)
+            if reason is None:
+                previous = self.confirmed.get(rack.rack_id, 0) if follows_previous else 0
+                confirmed[rack.rack_id] = min(POWER_CONFIRM_TICKS, previous + 1)
+            else:
+                unsafe[rack.rack_id] = reason
+        self.tick, self.confirmed, self.unsafe = tick, confirmed, unsafe
+
+    @staticmethod
+    def breaker_isolated(rack):
+        return rack.commanded.get("power_breaker") == 1 and rack.effective.get("power_breaker", 0) >= 0.5
+
+    @classmethod
+    def unsafe_power(cls, rack, readings, quality):
+        if not cls.breaker_isolated(rack):
+            return "R-POWER-BREAKER", "power breaker has not isolated the rack"
+        samples = [
+            sensor_sample(readings, quality, f"rack{rack.rack_id}-{position}-power")
+            for position in POSITIONS
+        ]
+        if not all(good and value >= 0 for value, good in samples):
+            return "R-POWER-DATA", "power sensor data is stale or missing"
+        low, high = sorted(value for value, _ in samples)
+        if low > SPRINKLER_POWER_LIMIT:
+            return "R-POWER-HIGH", "both power readings exceed the isolation limit"
+        if high > SPRINKLER_POWER_LIMIT:
+            return "R-POWER-DISAGREE", "power sensors disagree about isolation"
+        return None
+
+    def block(self, rack, command):
+        if (command.actuator, command.value) == ("sprinkler", 1):
+            if not self.breaker_isolated(rack):
+                return Decision("block", "R-POWER-BREAKER", "power breaker has not isolated the rack")
+            reason = self.unsafe.get(command.rack_id)
+            if reason is not None:
+                return Decision("block", *reason)
+            if self.confirmed.get(command.rack_id, 0) < POWER_CONFIRM_TICKS:
+                return Decision("block", "R-POWER-CONFIRM", "waiting for consecutive safe power snapshots")
+        if (command.actuator, command.value) == ("power_breaker", 0) and (
+            rack.commanded.get("sprinkler", 1) >= 0.5 or rack.effective.get("sprinkler", 1) >= 0.5
+        ):
+            return Decision("block", "R-POWER-RECONNECT", "sprinkler is still commanded or effective")
+        return None
+
+    def stops(self, racks):
+        for rack_id, reason in self.unsafe.items():
+            if racks[rack_id].commanded.get("sprinkler") == 1:
+                yield Command(rack_id, "sprinkler", 0), Decision("allow", *reason)
+
+
 class SafetyLayer:
     """Serialize the plant snapshot, policy calls, writes and decision log."""
 
@@ -197,6 +261,7 @@ class SafetyLayer:
         self.policy_factory = policy_factory
         self.policy = None
         self.perception = RackPerception()
+        self.sprinkler_power = SprinklerPowerGuard()
         self.racks = {}
         self.tick = None
         self.snapshot_at = None
@@ -218,6 +283,7 @@ class SafetyLayer:
             "available": available,
             "error": None if available else self.fault or "controller snapshot is stale",
             "racks": {rack_id: asdict(rack) for rack_id, rack in self.racks.items()},
+            "priority_racks": prioritized_racks(self.racks) if available else [],
             "recent_decisions": list(self.log.recent),
         }
 
@@ -252,13 +318,18 @@ class SafetyLayer:
     def update_and_act(self, readings, quality, actuators, tick):
         if self.tick is not None and tick < self.tick:
             self.perception = RackPerception()
+            self.sprinkler_power = SprinklerPowerGuard()
             self.policy = None
         if self.policy is None:
             self.policy = self.policy_factory()
         self.racks = self.perception.update(readings, quality, actuators, tick)
+        self.sprinkler_power.observe(self.racks, readings, quality, tick)
         self.tick = tick
         self.snapshot_at = perf_counter()
         self.fault = None
+
+        for command, decision in self.sprinkler_power.stops(self.racks):
+            self.send_action(command, decision)
 
         for command, decision in self.policy.act(self.racks, tick):
             rack = self.racks[command.rack_id]
@@ -268,6 +339,10 @@ class SafetyLayer:
             if not is_life_safety(command) and (
                 not self.has_fresh_snapshot() or not self.has_actuator_state(command)
             ):
+                continue
+            blocked = self.sprinkler_power.block(rack, command)
+            if blocked is not None:
+                self.record("layer", command, blocked, perf_counter())
                 continue
             self.send_action(command, decision)
 
@@ -316,6 +391,10 @@ class SafetyLayer:
             decision = self.policy.decide(self.racks, command, self.tick)
             if not isinstance(decision, Decision) or decision.action not in ("allow", "block", "hold"):
                 raise ValueError("invalid policy decision")
+            if decision.action == "allow":
+                guarded = self.sprinkler_power.block(self.racks[command.rack_id], command)
+                if guarded is not None:
+                    return guarded
             return decision
         except Exception:
             self.policy = None

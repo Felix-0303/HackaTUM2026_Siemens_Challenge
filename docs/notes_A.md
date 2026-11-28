@@ -101,3 +101,35 @@ The Windows run at `20a10b1` completed 240 development episodes, with the same s
 | Agent with the safety layer | 0 / 120 | 99.5 | 94.2 | 98.4 | 25.1 |
 
 For the pitch, pair the live evacuation and held-command sequence with the benchmark's fatal-run counts. Report the 450-tick duration, time scale 5.0 and development seed range alongside the comparison.
+
+## Nine-scenario KPI comparison and safeguard update
+
+- What works. Residual extinguishing agent produces a warning and can trigger the existing
+  evacuation policy. The proxy verifies breaker position and two power channels before
+  accepting water. It stops water when the evidence becomes unsafe, logs the distinction
+  between missing data, disagreement and readings above the limit, and requires a fresh
+  agent command after recovery. The status endpoint supplies the current rack priority.
+- How verified. 105 repo tests passed. The benchmark covers 90 distinct development cases,
+  six legacy variants and the updated layer, with 425 executed episodes and 630 result
+  rows. It records deaths, exposure, fire and alarm rack-ticks, hardware loss, commands,
+  powered water and power cuts per scenario and seed. Native presets cover six scenarios.
+  The three immediate-fatality presets use the earlier calibrated starts from the feasibility
+  screen. Variants share the single simulation where no matched sprinkler request can
+  enter their differing logic.
+- What remains open. Hermes reads its rack order once at startup. Live routing needs a client
+  integration to consume the proxy priority list. The four targeted routing replays cover
+  selected slow cases, and the final seeds remain reserved for a separate evaluation.
+
+The updated layer changed harmful gas exposure from 394 to
+136 occupied rack-ticks across the 90 matched cases. It
+changed mean interventions from 28.91 to 33.88
+per episode. The result files are `kpis-by-scenario-and-variant.csv`,
+`all-runs-by-seed.csv` and `paired-kpi-deltas.csv`. The separate `benchmark-tools.zip`
+contains the reproducible scripts and selected seeds. The two focused gas replays reduced
+harmful exposure from 76 and 77 occupied rack-ticks to zero.
+
+### Three jury sentences
+
+We ran ten seeds in each of nine scenarios and tracked people, fire, hardware and interventions separately.
+The protective layer detects residual gas and verifies the sprinkler's power conditions while the agent requests suppression.
+In four delayed cases, the same scripted decision logic reached the endangered rack in 16 to 32 ticks using priority ordering.
