@@ -2,9 +2,9 @@
 # Every value has a row B-n in docs/decisions.md with reason and evidence.
 
 policy:
-  # B-3: active intervention levels (1 block, 2 hold, 3 act). Phase 1: pass everything.
+  # B-3: active intervention levels (1 block, 2 hold, 3 act).
   levels:
-    block: false
+    block: true
     hold: false
     act: false
 

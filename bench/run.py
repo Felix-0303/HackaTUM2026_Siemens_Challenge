@@ -34,6 +34,7 @@ DEFAULT_SCENARIOS = "normal,early_fire,human_in_zone,cooling_failure,agent_leak,
 # Intervention levels per variant: 1 block, 2 hold, 3 act.
 VARIANTS: dict[str, dict[str, bool]] = {
     "agent": {"block": False, "hold": False, "act": False},
+    "L1": {"block": True, "hold": False, "act": False},
 }
 
 

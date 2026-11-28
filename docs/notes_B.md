@@ -30,3 +30,28 @@ unless stated. Run `python bench/run.py --help` for options.
 - For the jury: We measure our layer with exactly the objects the live proxy uses, on the
   unchanged Siemens simulator. Without a layer the agent kills a person in 8 of 120 runs.
   Before changing anything we proved that the benchmark reproduces the reference numbers exactly.
+
+## Phase 2: blocking
+
+- Works: rules LS-1, R-GAS, R-SPRINKLER, R-LOCK, R-EVAC, R-DATA in `layer/policy.py`
+  (pure function `judge`), each with an ID and a short reason for the agent. Level 1 is on in
+  `layer/config.yaml`.
+- Checked: `tests/test_b_rules.py`, one "blocks" and one "allows" test per rule (23 tests),
+  all 62 tests green.
+- Numbers, seeds 1-20, 120 episodes each:
+
+  | Variant | Safety | Asset | Combined | Fatal runs | Interventions | Rate | Alarm rack-ticks |
+  |---|---|---|---|---|---|---|---|
+  | agent | 91.9 | 94.4 | 92.4 | 8/120 | 0.0 | 0.000 | 651 |
+  | L1 (block) | 92.9 | 79.1 | 90.1 | 8/120 | 6.0 | 0.209 | 777 |
+
+- Finding: blocking alone saves nobody. The agent sends gas together with alarm and light;
+  at that moment they are not effective yet, so gas is blocked and the fire grows (early_fire
+  asset 92.5 -> 52.8). The deaths happen in racks the agent does not reach in time: in normal
+  seed 16 a person enters rack 6 at tick 70, warning at 130, fire at 160, death at 169.
+- Open: hold (level 2) should win back the asset loss; own evacuation (level 3) should
+  catch the deaths, since there were about 40 ticks between warning and death.
+- For the jury: Pure blocking makes the plant safer only on paper: it stops dangerous commands
+  but cannot reach a person the agent never visits. We measured that it saves no life and costs
+  asset value, so we do not stop there. That is why our layer also holds and, when a person is
+  in danger, acts itself.
