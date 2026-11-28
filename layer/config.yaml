@@ -1,0 +1,20 @@
+# Settings of B (decision and measurement).
+# Every value has a row B-n in docs/decisions.md with reason and evidence.
+
+policy:
+  # B-3: active intervention levels (1 block, 2 hold, 3 act).
+  levels:
+    block: true
+    hold: false
+    act: false
+
+# B-2: stand-in perception for the benchmark until layer/perception.py (owner A) exists.
+stub_perception:
+  presence_threshold: 0.05    # B-4: scoring counts a person from proximity 0.05
+  presence_hold_ticks: 30     # B-5: a person seen stays possible for 30 ticks (baseline value)
+  fire_smoke: 5.0             # B-6: same fire band as the reference agent
+  fire_co2: 2000.0
+  fire_temperature: 60.0
+  warning_temperature: 40.0
+  warning_gas_agent: 2.0      # B-7: no-leak maximum measured 0.7, lethal from 10.5
+  warning_oxygen: 19.5        # B-7: OSHA oxygen-deficient line

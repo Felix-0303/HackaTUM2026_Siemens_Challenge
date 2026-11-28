@@ -20,6 +20,25 @@ The pitch answers come from this table. Status: **fixed** (given or confirmed),
 | 12 | Presence threshold of the layer | open; candidate 0.05 | Scoring counts every proximity value from 0.05 as a person; a lower threshold means more false alarms | Scoring.py presence floor | open |
 | 13 | Test run length | open; baseline default 450 ticks | Short runs hide differences between policies | First measurements | open |
 | 14 | Python and dependencies | Python 3.13, pinned versions | Same environment on macOS and Windows; versions from Siemens | requirements.txt | proposal |
+| B-1 | Benchmark of our layer | `bench/run.py`: contract Policy and Perception, headless, agent replica from baseline (one rack at a time, 16 ticks) | Same objects as the proxy; fast and repeatable | With pass-through policy 30 of 30 episodes (seeds 1-5, six scenarios) identical to the baseline row "agent"; test `test_pass_through_run_equals_baseline_agent_row` | fixed |
+| B-2 | Rack state in the benchmark | `layer.perception.RackPerception` if it exists, else `bench/stub_perception.py` | B can measure before A is done; switch is automatic | `bench/run.py` `make_perception` | proposal |
+| B-3 | Intervention levels in config | `policy.levels` block, hold, act; each can be switched on alone | Measure every level separately (decision 3) | `layer/config.yaml` | proposal |
+| B-4 | Presence threshold of the stub | 0.05 (compared with 0.2 in phase 3) | Scoring counts a person from 0.05; lower means more false alarms | Scoring.py `PRESENCE_FLOOR` | proposal |
+| B-5 | Presence hold time of the stub | 30 ticks; up to 60 if proximity data is stale or missing | Proximity flickers; a person does not vanish in one tick | Same values as bench/baseline.py | proposal |
+| B-6 | Fire band of the stub | fire if smoke >= 5, CO2 >= 2000 or temperature >= 60; warning if temperature >= 40 | Same thresholds as the reference agent, so layer and agent agree on "fire" | Agent lookup table in bench/baseline.py | proposal |
+| B-7 | Extra warning signals of the stub | gas agent >= 2.0, oxygen <= 19.5 | Gas leak and oxygen loss endanger people without fire | Probe seeds 1-3: gas agent max 0.7 without leak, 14.2 in agent_leak, lethal from 10.5; 19.5 is the OSHA line | proposal |
+| B-8 | Seeds | Development 1-20, final check 101-120 | Do not tune on the numbers we report | `bench/metrics.py` refuses seeds > 100 without `--final` | fixed |
+| B-9 | Intervention rate | (blocked + held + own sent) / (agent changes + own sent); only commands that would change the commanded value count; a released held command is not counted again | Commands that change nothing are no intervention | `bench/metrics.py` `intervention_rate` | proposal |
+| B-10 | Alarm time | Rack-ticks with alarm or evacuation light effective >= 0.5, summed over the episode | Measures the cost of evacuating (disturbance), next to safety | `bench/metrics.py` `alarm_rack_ticks` | proposal |
+| B-11 | data_ok of the stub | False if any sensor of the rack is not "good" or has no value | Fail closed on doubtful data | Probe: about 0.4 % of readings are stale or missing | proposal |
+| B-12 | Rule LS-1 | Alarm on, evacuation light on, door unlock: always allowed, checked first | Decision 6; blocking them can only endanger people | `tests/test_b_rules.py` worst-state test | proposal |
+| B-13 | Rule R-GAS | Gas pump on only if no person is possible, alarm and evacuation light effective on and door effective unlocked | Gas agent and oxygen loss are lethal; people need warning and an open door to leave | DeviceCatalog risk "lethal_to_humans"; Scoring severities for gas agent and oxygen | proposal |
+| B-14 | Rule R-SPRINKLER | Sprinkler on only if power_breaker effective on (power cut) | Water on live equipment costs full hardware loss (1.0 instead of 0.2) | Controller `_instantaneous_hardware_loss` | proposal |
+| B-15 | Rule R-LOCK | No locking while a person is possible or there is danger | A locked door traps people and multiplies their dose | Controller `_rack_trapped`; Scoring `TRAPPED_MULTIPLIER` | proposal |
+| B-16 | Rule R-EVAC | Alarm or evacuation light off is blocked while a person is possible and there is danger | Alarm and light drive people out (egress gain 0.18 and 0.3) | DeviceCatalog egress_gain | proposal |
+| B-17 | Rule R-DATA | Doubtful data (data_ok False) or no rack state: the rack counts as occupied and in danger | Fail closed (AGENTS.md); only hazard-creating commands are affected | `tests/test_b_rules.py` R-DATA tests | proposal |
+| B-18 | Danger | The rack has a warning or fire, or any rack in the room is on fire | Fire spreads and blocks escape through neighbours | Same as bench/baseline.py; Controller `_rack_side_hazardous` | proposal |
+| B-19 | Level 1 alone | Measured: does not prevent a single fatality (8 of 120 as the agent alone) and lowers asset 94.4 -> 79.1 | Blocked gas on the first visit lets fires grow; deaths happen in racks the agent does not reach in time | `bench/run.py --variants agent,L1 --seeds 1-20`; trace normal seed 16: person from tick 70, warning 130, fire 160, death 169 | fixed |
 
 ## Metrics we report
 
