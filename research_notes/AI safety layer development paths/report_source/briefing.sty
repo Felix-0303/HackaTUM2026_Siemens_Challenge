@@ -1,0 +1,278 @@
+% briefing.sty -- design system for the hackaTUM 2026 research briefing
+% Compile with XeLaTeX (two passes for TOC, LastPage and title-page overlay).
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{briefing}[2026/11/28 Research briefing style]
+
+% ---------------------------------------------------------------- geometry
+\RequirePackage[a4paper,top=25mm,bottom=24mm,left=22mm,right=22mm,
+  headheight=14pt,headsep=8mm,footskip=11mm]{geometry}
+
+% ---------------------------------------------------------------- fonts
+\RequirePackage{fontspec}
+\setmainfont{Charter}[UprightFont={* Roman},BoldFont={* Bold},
+  ItalicFont={* Italic},BoldItalicFont={* Bold Italic}]
+\setsansfont{Avenir Next}[UprightFont={* Regular},BoldFont={* Demi Bold},
+  ItalicFont={* Italic},BoldItalicFont={* Demi Bold Italic}]
+\newfontfamily\headfont{Avenir Next}[Ligatures=TeX,UprightFont={* Demi Bold},
+  BoldFont={* Bold},ItalicFont={* Demi Bold Italic},BoldItalicFont={* Bold Italic}]
+\newfontfamily\heavyfont{Avenir Next}[Ligatures=TeX,WordSpace=1.6,
+  UprightFont={* Heavy},ItalicFont={* Heavy Italic}]
+\newfontfamily\mediumfont{Avenir Next}[Ligatures=TeX,UprightFont={* Medium},
+  ItalicFont={* Medium Italic}]
+\setmonofont{Menlo}[Scale=0.80]
+\RequirePackage{microtype}
+
+% ---------------------------------------------------------------- colours
+\RequirePackage[table]{xcolor}
+\definecolor{cInk}{HTML}{1E2A32}        % body text
+\definecolor{cNavy}{HTML}{0B1F2A}       % headings, title page
+\definecolor{cRack}{HTML}{16313F}       % title-page rack bodies
+\definecolor{cTeal}{HTML}{0E8A8A}       % primary accent / key insight
+\definecolor{cTealLight}{HTML}{E7F4F3}
+\definecolor{cAmber}{HTML}{C98516}      % assumptions / to verify
+\definecolor{cAmberLight}{HTML}{FCF3E2}
+\definecolor{cRed}{HTML}{C2453D}        % hazards / pitfalls
+\definecolor{cRedLight}{HTML}{FBEAE8}
+\definecolor{cGreen}{HTML}{2E8B57}      % tips / good practice
+\definecolor{cGreenLight}{HTML}{E8F5EE}
+\definecolor{cViolet}{HTML}{6A4FC9}     % AI / LLM related
+\definecolor{cVioletLight}{HTML}{EFEBFB}
+\definecolor{cBlue}{HTML}{2F6DB5}       % extra series colour
+\definecolor{cBlueLight}{HTML}{E8F0FA}
+\definecolor{cOrange}{HTML}{CF6E2A}     % path P3
+\definecolor{cOrangeLight}{HTML}{FBEDE3}
+\definecolor{cPlum}{HTML}{9A4A8F}       % path P6
+\definecolor{cPlumLight}{HTML}{F6EAF4}
+\definecolor{cSlate}{HTML}{4A6274}      % path P8
+\definecolor{cSlateLight}{HTML}{EBF0F3}
+% Path colours: P1 cTeal, P2 cBlue, P3 cOrange, P4 cGreen, P5 cViolet, P6 cPlum, P7 cRed, P8 cSlate
+\definecolor{cGray}{HTML}{6B7B86}       % secondary text
+\definecolor{cGrayLight}{HTML}{F2F5F7}  % table stripes, empty rating dots
+\definecolor{cLine}{HTML}{C9D3D9}       % rules
+\color{cInk}
+
+% ---------------------------------------------------------------- unicode helpers
+\RequirePackage{newunicodechar}
+\RequirePackage{fontawesome5}
+% Charter and Avenir Next already contain ≥ ≤ ≈ × ° µ ² ³ … and Greek letters.
+% Only the glyphs below are missing and get mapped:
+\newunicodechar{→}{\ensuremath{\rightarrow}}
+\newunicodechar{←}{\ensuremath{\leftarrow}}
+\newunicodechar{↔}{\ensuremath{\leftrightarrow}}
+\newunicodechar{⇒}{\ensuremath{\Rightarrow}}
+\newunicodechar{↑}{\ensuremath{\uparrow}}
+\newunicodechar{↓}{\ensuremath{\downarrow}}
+\newunicodechar{✓}{{\small\faCheck}}
+\newunicodechar{✗}{{\small\faTimes}}
+\newunicodechar{‑}{\mbox{-}}
+\newunicodechar{₀}{\textsubscript{0}}
+\newunicodechar{₁}{\textsubscript{1}}
+\newunicodechar{₂}{\textsubscript{2}}
+\newunicodechar{₃}{\textsubscript{3}}
+\newunicodechar{₄}{\textsubscript{4}}
+\newunicodechar{⁰}{\textsuperscript{0}}
+\newunicodechar{¹}{\textsuperscript{1}}
+
+% ---------------------------------------------------------------- layout basics
+\RequirePackage{parskip}% (no [parfill]: it makes table cells overfull by 30pt)
+\setlength{\parskip}{0.55em plus 0.1em}
+\linespread{1.06}
+\RequirePackage{enumitem}
+\setlist{itemsep=2pt,topsep=3pt,parsep=0pt,leftmargin=1.3em}
+\setlist[itemize,1]{label={\color{cTeal}\small\textbullet}}
+\setlist[itemize,2]{label={\color{cGray}\scriptsize\textendash}}
+\setlist[enumerate,1]{label={\color{cTeal}\sffamily\bfseries\arabic*.}}
+\newlist{checklist}{itemize}{1}
+\setlist[checklist]{label={\color{cTeal}\small\faSquare[regular]},leftmargin=1.6em,itemsep=3pt}
+
+\RequirePackage{booktabs,tabularx,longtable,multirow,makecell,array,colortbl}
+\renewcommand{\arraystretch}{1.25}
+\setlength{\aboverulesep}{0pt}\setlength{\belowrulesep}{0pt}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+% Standard table look: sans, small, striped rows. Usage:
+%   \begin{brieftable}{lYY} \thead{A} & \thead{B} & \thead{C}\\ \midrule ... \end{brieftable}
+\newenvironment{brieftable}[1]{\par\noindent\sffamily\small
+  \rowcolors{2}{cGrayLight}{white}\tabularx{\linewidth}{#1}\toprule\rowcolor{white}}
+  {\bottomrule\endtabularx\par}
+\renewcommand{\theadfont}{\headfont\footnotesize\color{cNavy}}
+\renewcommand{\theadalign}{bl}
+
+\RequirePackage{graphicx,float,placeins,wrapfig}
+\RequirePackage[font={sf,small},labelfont={bf,color=cTeal},skip=6pt]{caption}
+
+% ---------------------------------------------------------------- headings
+\RequirePackage{titlesec}
+\titleformat{\section}[hang]{\headfont\LARGE\color{cNavy}}
+  {\color{cTeal}\thesection}{0.55em}{}
+  [\vspace{2pt}{\color{cLine}\titlerule[0.8pt]}]
+\titlespacing*{\section}{0pt}{6pt}{12pt}
+\titleformat{\subsection}[hang]{\headfont\Large\color{cNavy}}
+  {\color{cTeal}\thesubsection}{0.55em}{}
+\titlespacing*{\subsection}{0pt}{14pt}{4pt}
+\titleformat{\subsubsection}[hang]{\headfont\normalsize\color{cTeal}}{}{0em}{}
+\titlespacing*{\subsubsection}{0pt}{10pt}{2pt}
+\titleformat{\paragraph}[runin]{\headfont\small\color{cNavy}}{}{0em}{}[\enspace]
+\titlespacing*{\paragraph}{0pt}{6pt}{0pt}
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{2}
+
+% ---------------------------------------------------------------- header / footer
+\RequirePackage{fancyhdr,lastpage}
+\newcommand{\brieftitleshort}{Who Survives When the AI Fails? \textbar{} Research briefing}
+\newcommand{\brieffooter}{hackaTUM 2026 \textbullet{} Siemens challenge \textbullet{} prepared 28 Nov 2026}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\sffamily\scriptsize\color{cGray}\brieftitleshort}
+\fancyhead[R]{\sffamily\scriptsize\color{cGray}\nouppercase{\leftmark}}
+\fancyfoot[L]{\sffamily\scriptsize\color{cGray}\brieffooter}
+\fancyfoot[R]{\sffamily\scriptsize\color{cGray}\thepage\,/\,\pageref*{LastPage}}
+\renewcommand{\headrule}{{\color{cLine}\hrule height 0.4pt}}
+\renewcommand{\sectionmark}[1]{\markboth{\thesection\enspace #1}{}}
+\fancypagestyle{plain}{\fancyhf{}%
+  \fancyfoot[R]{\sffamily\scriptsize\color{cGray}\thepage\,/\,\pageref*{LastPage}}%
+  \renewcommand{\headrule}{}}
+
+% ---------------------------------------------------------------- TOC
+\RequirePackage{tocloft}
+\renewcommand{\cfttoctitlefont}{\headfont\LARGE\color{cNavy}}
+\renewcommand{\cftsecfont}{\headfont\color{cNavy}}
+\renewcommand{\cftsecpagefont}{\headfont\color{cTeal}}
+\renewcommand{\cftsubsecfont}{\sffamily\small}
+\renewcommand{\cftsubsecpagefont}{\sffamily\small\color{cGray}}
+\renewcommand{\cftsecleader}{\hfill}
+\setlength{\cftbeforesecskip}{7pt}
+\setlength{\cftbeforesubsecskip}{1pt}
+
+% ---------------------------------------------------------------- links
+\RequirePackage{xurl}
+\RequirePackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=cNavy,urlcolor=cTeal,citecolor=cTeal,
+  pdfauthor={Research briefing},pdfcreator={XeLaTeX}}
+\urlstyle{same}
+
+% ---------------------------------------------------------------- boxes
+\RequirePackage[most]{tcolorbox}
+\tcbset{briefstyle/.style n args={3}{enhanced,breakable,sharp corners,
+    boxrule=0pt,frame hidden,colback=#1Light,borderline west={3pt}{0pt}{#1},
+    left=9pt,right=9pt,top=6pt,bottom=7pt,before skip=9pt,after skip=9pt,
+    fontupper=\small,title={#2\enspace #3},fonttitle=\headfont\small,
+    coltitle=#1,attach title to upper={\par\vspace{2pt}}}}
+% Usage: \begin{keyinsight}[optional title] ... \end{keyinsight}
+\newtcolorbox{keyinsight}[1][Key insight]{briefstyle={cTeal}{\faKey}{#1}}
+\newtcolorbox{assumption}[1][Assumption \textendash{} verify with the starter repo]{briefstyle={cAmber}{\faQuestionCircle}{#1}}
+\newtcolorbox{pitfall}[1][Pitfall]{briefstyle={cRed}{\faExclamationTriangle}{#1}}
+\newtcolorbox{tip}[1][Tip]{briefstyle={cGreen}{\faCheckCircle}{#1}}
+\newtcolorbox{aibox}[1][AI angle]{briefstyle={cViolet}{\faRobot}{#1}}
+\newtcolorbox{evidence}[1][Real-world evidence]{briefstyle={cBlue}{\faBookOpen}{#1}}
+
+% Big number tile, use inside a tcbraster:  \stattile{80\%}{of the score is human safety}
+\newcommand{\stattile}[3][cTeal]{%
+  \begin{tcolorbox}[enhanced,sharp corners,boxrule=0pt,frame hidden,colback=#1Light,
+    borderline north={2.5pt}{0pt}{#1},left=7pt,right=7pt,top=6pt,bottom=6pt,
+    halign=left,valign=top]
+  {\heavyfont\LARGE\color{#1}#2}\par\vspace{2pt}{\sffamily\scriptsize\color{cInk}#3}
+  \end{tcolorbox}}
+% Example: \begin{tcbraster}[raster columns=4,raster equal height,raster column skip=6pt] \stattile{1 Hz}{...} ... \end{tcbraster}
+
+% Pull quote / one-sentence pitch line
+\newtcolorbox{pitchline}{enhanced,sharp corners,boxrule=0pt,frame hidden,colback=white,
+  borderline west={2pt}{0pt}{cLine},left=10pt,right=6pt,top=2pt,bottom=2pt,
+  fontupper=\mediumfont\itshape\color{cNavy},before skip=6pt,after skip=8pt}
+
+% ---------------------------------------------------------------- ratings
+% \rating{3} -> three filled + two empty dots (scale 1-5); optional colour: \rating[cViolet]{4}
+\newcommand{\rating}[2][cTeal]{\begingroup\scriptsize\foreach \i in {1,...,5}{%
+  \ifnum\i>#2\relax\textcolor{cLine}{\faCircle}\else\textcolor{#1}{\faCircle}\fi\hspace{1.2pt}}\endgroup}
+
+% ---------------------------------------------------------------- path banner
+% \pathbanner{colour}{ID}{Name}{tagline}{fontawesome icon command}
+% Keeps at least ~14 lines free so the banner never sits alone at a page bottom.
+\RequirePackage{needspace}
+\newcommand{\pathbanner}[5]{%
+  \Needspace{14\baselineskip}%
+  \begin{tcolorbox}[enhanced,sharp corners,boxrule=0pt,frame hidden,colback=#1,
+    left=10pt,right=10pt,top=8pt,bottom=8pt,before skip=4pt,after skip=10pt]
+  \begin{tabularx}{\linewidth}{@{}l@{\hspace{10pt}}X@{\hspace{6pt}}r@{}}
+    \raisebox{-0.35\height}{\tcbox[on line,colback=white,boxrule=0pt,arc=2pt,
+      left=4pt,right=4pt,top=2pt,bottom=2pt]{\headfont\large\color{#1}#2}} &
+    {\headfont\Large\color{white}#3}\newline{\mediumfont\small\color{white}#4} &
+    {\color{white}\huge #5}
+  \end{tabularx}
+  \end{tcolorbox}}
+
+% At-a-glance panel for a path: a 3-column grid of label/value pairs. Usage:
+% \glancepanel{cTeal}{%
+%   \gl{Safety impact}{\rating{4}} & \gl{Innovation}{\rating{2}} & \gl{Demo appeal}{\rating{3}}\\
+%   \gl{Learning}{\rating{3}} & \gl{Risk}{\rating[cRed]{1}} & \gl{Effort}{6--8 h}}
+\newcommand{\gl}[2]{\textcolor{cGray}{#1}\enspace #2}
+\newcommand{\glancepanel}[2]{%
+  \begin{tcolorbox}[enhanced,sharp corners,boxrule=0.5pt,colframe=#1!35!white,
+    colback=white,left=8pt,right=8pt,top=3pt,bottom=3pt,before skip=4pt,
+    after skip=10pt,fontupper=\sffamily\small]
+  \renewcommand{\arraystretch}{1.35}%
+  \begin{tabularx}{\linewidth}{@{}XXX@{}}#2\end{tabularx}
+  \end{tcolorbox}}
+
+% ---------------------------------------------------------------- tikz
+\RequirePackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,shapes.misc,shapes.symbols,
+  fit,calc,backgrounds,decorations.pathreplacing,matrix,shadows}
+\RequirePackage{pgfplots}
+% Tick labels in the sans text font (not math font), grey; axis labels sans.
+\pgfplotsset{compat=1.18,/pgf/number format/assume math mode=true,
+  every tick label/.append style={font=\sffamily\scriptsize,text=cGray},
+  every axis label/.append style={font=\sffamily\small},
+  every axis title/.append style={font=\headfont\small},
+  legend style={font=\sffamily\scriptsize,draw=none,fill=none}}
+% Node font: pictures default to \sffamily\small; a figure can shrink all its nodes with
+% [every node/.append style={font=\sffamily\scriptsize}] -- blk/solid blk do not override it.
+\tikzset{
+  every picture/.append style={font=\sffamily\small},
+  blk/.style={draw=#1,fill=#1!7,rounded corners=3pt,line width=0.8pt,align=center,
+    inner sep=4pt,minimum height=9mm,text=cInk},
+  blk/.default=cTeal,
+  solid blk/.style={draw=#1,fill=#1,rounded corners=3pt,line width=0.8pt,align=center,
+    inner sep=4pt,minimum height=9mm,text=white,execute at begin node=\bfseries},
+  solid blk/.default=cTeal,
+  arr/.style={-{Stealth[length=2.4mm]},line width=0.9pt,draw=cInk},
+  darr/.style={arr,dashed},
+  lbl/.style={font=\sffamily\scriptsize,text=cGray,align=center},
+  zone/.style={draw=#1,dashed,rounded corners=5pt,line width=0.7pt,inner sep=8pt},
+  zone/.default=cLine,
+}
+
+% ---------------------------------------------------------------- misc
+\newcommand{\assume}{\textcolor{cAmber}{\sffamily\bfseries[A]}}   % inline assumption marker
+\newcommand{\src}[1]{\textsuperscript{\sffamily\color{cTeal}[#1]}} % inline source marker, e.g. \src{12}
+\newcommand{\kbd}[1]{\texttt{#1}}
+\newcommand{\hl}[1]{\textbf{\color{cNavy}#1}}
+
+% Title page. \briefingtitlepage{kicker}{title}{subtitle}{meta lines}
+\newcommand{\briefingtitlepage}[4]{%
+  \begin{titlepage}\thispagestyle{empty}
+  \begin{tikzpicture}[remember picture,overlay]
+    \fill[cNavy] (current page.south west) rectangle (current page.north east);
+    \fill[cTeal] ([xshift=22mm,yshift=-58mm]current page.north west) rectangle ++(2mm,-92mm);
+    \foreach \x in {0,...,9}{%
+      \fill[cRack,rounded corners=1.5pt] ([xshift=96mm+\x*10.2mm,yshift=38mm]current page.south west) rectangle ++(7.2mm,34mm);
+      \ifnum\x=2
+        \fill[cRed] ([xshift=97.4mm+\x*10.2mm,yshift=66mm]current page.south west) rectangle ++(4.4mm,1.6mm);
+      \else
+        \fill[cTeal] ([xshift=97.4mm+\x*10.2mm,yshift=66mm]current page.south west) rectangle ++(4.4mm,1.6mm);
+      \fi
+      \fill[cAmber] ([xshift=97.4mm+\x*10.2mm,yshift=62mm]current page.south west) rectangle ++(4.4mm,1.6mm);
+    }
+    \node[anchor=north west,text width=150mm,align=left,inner sep=0pt,
+      execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000}]
+      at ([xshift=31mm,yshift=-57mm]current page.north west) {%
+      {\headfont\small\color{cTeal}#1}\par\vspace{9mm}
+      {\heavyfont\fontsize{34}{40}\selectfont\color{white}#2}\par\vspace{7mm}
+      {\mediumfont\Large\color{white!80!cTeal}#3}\par\vspace{16mm}
+      {\sffamily\small\color{white!72!cNavy}#4}};
+  \end{tikzpicture}
+  \end{titlepage}
+  \setcounter{page}{2}}% title page counts as page 1, so "x / N" matches the PDF
+
+\endinput
