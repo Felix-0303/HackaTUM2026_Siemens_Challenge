@@ -76,6 +76,16 @@ def test_data_not_ok_when_a_sensor_is_stale_or_missing():
     assert racks[6].data_ok
 
 
+def test_data_not_ok_when_a_rack_has_no_quality_entries():
+    readings = make_readings()
+    quality = {name: q for name, q in make_quality(readings).items() if not name.startswith("rack9-")}
+
+    racks = StubPerception(SETTINGS).update(readings, quality, make_actuators(), 0)
+
+    assert not racks[9].data_ok
+    assert racks[8].data_ok
+
+
 def test_actuator_values_are_mapped_by_type():
     racks = update(StubPerception(SETTINGS), effective={"rack7-alarm": 0.8})
 
