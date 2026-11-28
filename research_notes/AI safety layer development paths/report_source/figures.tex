@@ -85,21 +85,21 @@
 \node[rowlbl] at (28mm,32mm) {ADD-ONS\\{\mdseries\color{cGray}pick one or two}};
 % core
 \node[solid blk=cNavy,minimum width=134mm,minimum height=11mm,font=\sffamily\scriptsize] at (98mm,0)
-  {transparent proxy \textbullet{} state tracker \textbullet{} core interlocks \textbullet{} fail-closed watchdog \textbullet{} decision log};
+  {API firewall \textbullet{} belief tracker \textbullet{} GR-based interlocks \textbullet{} active evacuation guardian \textbullet{} fail-closed \textbullet{} decision log};
 % engines
-\pathchip{52.5mm}{16mm}{43mm}{cTeal}{P1 Rulebook\\{\mdseries cause \& effect matrix}};
+\pathchip{52.5mm}{16mm}{43mm}{cTeal}{P1 Rulebook+\\{\mdseries GR rules on measured data}};
 \pathchip{98mm}{16mm}{43mm}{cBlue}{P2 Sequencer\\{\mdseries per-rack safety states}};
 \pathchip{143.5mm}{16mm}{43mm}{cOrange}{P3 Look-Ahead Twin\\{\mdseries predict, then decide}};
 % add-ons
 \pathchip{44mm}{32mm}{25mm}{cGreen}{P4 Trust\\Layer};
 \pathchip{71mm}{32mm}{25mm}{cViolet}{P5 AI Safety\\Officer};
-\pathchip{98mm}{32mm}{25mm}{cPlum}{P6 Rule\\Copilot};
+\pathchip{98mm}{32mm}{25mm}{cPlum}{P6 Agent\\Coach};
 \pathchip{125mm}{32mm}{25mm}{cRed}{P7 Red Team\\Lab};
-\pathchip{152mm}{32mm}{25mm}{cSlate}{P8 Mission\\Control};
+\pathchip{152mm}{32mm}{25mm}{cSlate}{P8 Zero-Trust\\Gateway};
 \draw[decorate,decoration={brace,amplitude=4pt},draw=cGray] (31.5mm,39.5mm) -- (110.5mm,39.5mm)
   node[midway,above=4pt,lbl]{intelligence: understand and improve decisions};
 \draw[decorate,decoration={brace,amplitude=4pt},draw=cGray] (112.5mm,39.5mm) -- (164.5mm,39.5mm)
-  node[midway,above=4pt,lbl]{proof and show: measure and explain};
+  node[midway,above=4pt,lbl]{proof and protect: test and harden};
 \end{tikzpicture}}
 
 % ------------------------------------------------------------------ P1 Rulebook
@@ -312,12 +312,12 @@
 \node[ans] (a2) at (-33mm,-20mm) {AI / LLM workflows};
 \node[ans] (a3) at (0mm,-20mm) {testing \& robustness};
 \node[ans] (a4) at (33mm,-20mm) {physics \& modelling};
-\node[ans] (a5) at (66mm,-20mm) {AI-assisted engineering\\process};
+\node[ans] (a5) at (66mm,-20mm) {cybersecurity\\{\itshape ``think like an attacker''}};
 \node[bun=cTeal] (b1) at (-66mm,-38mm) {B1 Safety Engineer};
 \node[bun=cViolet] (b2) at (-33mm,-38mm) {B2 Two-Speed Guardian};
 \node[bun=cRed] (b3) at (0mm,-38mm) {B3 Prove It};
 \node[bun=cOrange] (b4) at (33mm,-38mm) {B4 Crystal Ball};
-\node[bun=cPlum] (b5) at (66mm,-38mm) {B5 Safety Rule Factory};
+\node[bun=cPlum] (b5) at (66mm,-38mm) {B5 Zero-Trust Plant};
 \foreach \i in {1,...,5}{\draw[arr] (q.south) -- (a\i.north); \draw[arr] (a\i) -- (b\i);}
 \end{tikzpicture}}
 
@@ -331,4 +331,29 @@
 \node[chev=cTeal,right=-1mm of c2] (c3) {\textbf{3 Live demo} \textbar{} 2\,min\\same scenario without vs.\ with your layer};
 \node[chev=cBlue,right=-1mm of c3] (c4) {\textbf{4 How it works} \textbar{} 1\,min\\one diagram, one rule, one log line};
 \node[chev=cNavy,right=-1mm of c4] (c5) {\textbf{5 Evidence} \textbar{} 1\,min\\scorecard over many seeds, what's next};
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ P6 Agent Coach (new)
+\newcommand{\figPathAgentCoach}{%
+\begin{tikzpicture}[every node/.append style={font=\sffamily\scriptsize}]
+\node[blk=cAmber,text width=22mm,minimum height=14mm] (ag) at (0,0) {\textbf{Hermes agent}\\reads last refusals\\each cycle};
+\node[solid blk=cPlum,text width=30mm,minimum height=14mm] (gate) at (42mm,0) {Gate + coach\\{\mdseries block with reason}\\{\mdseries + safe alternative}};
+\node[blk=cGreen,text width=18mm,minimum height=14mm] (ct) at (82mm,0) {Controller};
+\node[blk=cPlum,text width=40mm,minimum height=14mm] (msg) at (128mm,0) {\texttt{"status":"blocked"}\\``person in rack 3: evacuate first;\\gas allowed after 30\,s empty''};
+\draw[arr] (ag) -- node[lbl,above]{command} (gate); \draw[arr] (gate) -- node[lbl,above]{if safe} (ct);
+\draw[darr,draw=cPlum] (gate.south) -- ++(0,-7mm) -| node[lbl,pos=0.25,below,text=cPlum]{machine-readable reason steers the next cycle} (ag.south);
+\draw[darr,draw=cGray] (gate.east) ++(0,4mm) -- ++(0,0);
+\end{tikzpicture}}
+
+% ------------------------------------------------------------------ P8 Zero-Trust Gateway (new)
+\newcommand{\figPathGateway}{%
+\begin{tikzpicture}[every node/.append style={font=\sffamily\scriptsize}]
+\node[blk=cAmber,text width=18mm,minimum height=14mm] (ag) at (0,0) {Agent\\{\itshape own token}};
+\node[solid blk=cSlate,text width=40mm,minimum height=22mm] (gw) at (40mm,0) {Zero-trust gateway\\{\mdseries endpoint allow-list}\\{\mdseries token swap, rate limit}\\{\mdseries schema checks}\\{\mdseries hash-chained audit log}};
+\node[blk=cGreen,text width=20mm,minimum height=14mm] (ct) at (82mm,0) {Controller\\{\itshape real token}};
+\node[blk=cRed,text width=44mm,align=left] (deny) at (130mm,6mm) {\textbf{denied for the agent:}\\\texttt{/simulate/update}, \texttt{/simulation/ignite}\\\texttt{/simulation/reset}, \texttt{/run/*}, \texttt{/register}\\\texttt{/guardrail/events/clear}};
+\node[blk=cBlue,text width=44mm,align=left] (int) at (130mm,-12mm) {\textbf{verify:} sensor values against\\\texttt{/integrity/proof/<name>} (Merkle)};
+\draw[arr] (ag) -- (gw); \draw[arr] (gw) -- (ct);
+\draw[darr,draw=cRed] (gw.north east) to[out=30,in=180] (deny.west);
+\draw[darr,draw=cBlue] (ct.east) -- (int.west);
 \end{tikzpicture}}
