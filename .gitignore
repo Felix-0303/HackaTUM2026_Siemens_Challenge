@@ -1,4 +1,11 @@
 .DS_Store
 __pycache__/
+*.pyc
 .coverage
-safety_layer/logs/
+.pytest_cache/
+.venv/
+.env
+logs/
+bench/results/
+# leftovers of a removed draft
+safety_layer/
