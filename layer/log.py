@@ -2,15 +2,18 @@
 """Append one safe, machine-readable record per proxy decision."""
 
 import json
+from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .contract import Command, Decision
+from .perception_config import RECENT_DECISION_LIMIT
 
 
 class DecisionLog:
     def __init__(self, path: Path):
         self.path = path
+        self.recent = deque(maxlen=RECENT_DECISION_LIMIT)
 
     def record(
         self,
@@ -34,3 +37,4 @@ class DecisionLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8", newline="\n") as target:
             target.write(json.dumps(entry, allow_nan=False) + "\n")
+        self.recent.append(entry)

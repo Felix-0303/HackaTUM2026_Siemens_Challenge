@@ -3,11 +3,12 @@ import json
 from contextlib import contextmanager
 from datetime import datetime
 from threading import Thread
+from time import perf_counter, sleep
 
 from flask import Flask, Response, request
 from werkzeug.serving import make_server
 
-from layer.contract import Command, Decision
+from layer.contract import ACTUATOR_TYPES, Command, Decision
 from layer.proxy import create_app
 
 
@@ -106,10 +107,11 @@ def test_poll_acts_on_updated_racks_and_agent_hold_stays_local(tmp_path):
 
     @plant.get("/actuators")
     def actuators():
-        return {"details": {
-            "rack2-alarm": {"commanded": 0, "effective": 0},
-            "rack2-evac_light": {"commanded": 1, "effective": 0.6},
-        }}
+        details = {
+            f"rack2-{kind}": {"commanded": 0, "effective": 0} for kind in ACTUATOR_TYPES
+        }
+        details["rack2-evac_light"] = {"commanded": 1, "effective": 0.6}
+        return {"details": details}
 
     @plant.post("/actuator/<name>/command")
     def command(name):
@@ -154,3 +156,204 @@ def test_poll_acts_on_updated_racks_and_agent_hold_stays_local(tmp_path):
     assert [(row["tick"], row["source"], row["action"]) for row in decisions] == [
         (32, "layer", "allow"), (32, "agent", "hold"),
     ]
+
+def test_only_the_documented_agent_routes_are_forwarded(tmp_path):
+    plant = Flask("plant")
+    received = []
+
+    @plant.before_request
+    def capture():
+        received.append((request.method, request.path))
+        return {"path": request.path}
+
+    allowed = [
+        "/health", "/capabilities", "/sensors", "/sensors/readings",
+        "/sensors/rack2-top-temperature/history", "/actuators",
+        "/actuator/rack2-alarm", "/simulation/state", "/simulation/events",
+    ]
+    refused = [
+        ("POST", "/simulation/tick"), ("GET", "/evaluation/score"),
+        ("DELETE", "/sensors"), ("HEAD", "/health"),
+        ("POST", "/actuator/rack2-alarm/command/"),
+    ]
+    log_path = tmp_path / "decisions.jsonl"
+
+    with serve(plant) as controller:
+        proxy = create_app(controller, auth_token="test-only", log_path=log_path, start_poller=False)
+        with proxy.test_client() as client:
+            for path in allowed:
+                assert client.get(path).json == {"path": path}
+            for method, path in refused:
+                assert client.open(path, method=method).status_code == 403
+
+    assert received == [("GET", path) for path in allowed]
+    decisions = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+    assert [(row["action"], row["rule_id"]) for row in decisions] == [
+        ("block", "ROUTE") for _ in refused
+    ]
+
+def add_snapshot(plant):
+    @plant.get("/simulation/clock")
+    def clock():
+        return {"ticks": 40}
+
+    @plant.get("/sensors/readings")
+    def sensors():
+        return {"readings": {}, "quality": {}}
+
+    @plant.get("/actuators")
+    def actuators():
+        return {"details": {
+            f"rack2-{kind}": {"commanded": 0, "effective": 0} for kind in ACTUATOR_TYPES
+        }}
+
+
+def test_policy_failure_closes_regular_commands_but_life_safety_still_passes(tmp_path):
+    plant = Flask("plant")
+    add_snapshot(plant)
+    sent = []
+
+    @plant.post("/actuator/<name>/command")
+    def command(name):
+        sent.append((name, request.json["value"]))
+        return {"status": "applied"}
+
+    class FailingPolicy:
+        def act(self, racks, tick):
+            return []
+
+        def decide(self, racks, command, tick):
+            raise RuntimeError("internal policy error")
+
+    with serve(plant) as controller:
+        app = create_app(
+            controller, auth_token="test-only", log_path=tmp_path / "decisions.jsonl",
+            policy_factory=FailingPolicy, start_poller=False,
+        )
+        client = app.test_client()
+        headers = {"Authorization": "Bearer test-only"}
+        cold = client.post("/actuator/rack2-hvac/command", json={"value": 1}, headers=headers)
+        assert cold.status_code == 200 and cold.json["status"] == "blocked"
+        app.extensions["safety_layer"].poll_once()
+        assert client.post(
+            "/actuator/rack2-alarm/command", json={"value": 1}, headers=headers,
+        ).json["status"] == "applied"
+        failed = client.post("/actuator/rack2-gas_pump/command", json={"value": 1}, headers=headers)
+        assert failed.status_code == 200 and failed.json["status"] == "blocked"
+        assert "policy" in failed.json["reason"]
+        for name, value in (("evac_light", 1), ("door_lock", 0)):
+            assert client.post(
+                f"/actuator/rack2-{name}/command", json={"value": value}, headers=headers,
+            ).json["status"] == "applied"
+
+    assert sent == [("rack2-alarm", 1), ("rack2-evac_light", 1), ("rack2-door_lock", 0)]
+
+
+def test_invalid_and_unauthenticated_commands_never_reach_the_controller(tmp_path):
+    plant = Flask("plant")
+    sent = []
+
+    @plant.post("/actuator/<name>/command")
+    def capture(name):
+        sent.append(name)
+        return {"status": "applied"}
+
+    with serve(plant) as controller:
+        app = create_app(controller, auth_token="test-only", log_path=tmp_path / "decisions.jsonl",
+                         start_poller=False)
+        client = app.test_client()
+        headers = {"Authorization": "Bearer test-only"}
+        for value in (True, "1", 0.5, None):
+            response = client.post("/actuator/rack2-alarm/command", json={"value": value},
+                                   headers=headers)
+            assert response.status_code == 400
+        assert client.post("/actuator/rack20-alarm/command", json={"value": 1},
+                           headers=headers).status_code == 400
+        assert client.post("/actuator/rack2-alarm/command", json={"value": 1}).status_code == 401
+
+    assert sent == []
+
+
+def test_controller_rate_limit_is_forwarded_once_and_invalidates_snapshot(tmp_path):
+    plant = Flask("plant")
+    add_snapshot(plant)
+    sent = []
+
+    @plant.post("/actuator/<name>/command")
+    def command(name):
+        sent.append(name)
+        return {"error": "rate limit"}, 429, {"Retry-After": "2"}
+
+    log_path = tmp_path / "decisions.jsonl"
+    with serve(plant) as controller:
+        app = create_app(controller, auth_token="test-only", log_path=log_path, start_poller=False)
+        app.extensions["safety_layer"].poll_once()
+        client = app.test_client()
+        headers = {"Authorization": "Bearer test-only"}
+        limited = client.post("/actuator/rack2-alarm/command", json={"value": 1}, headers=headers)
+        assert limited.status_code == 429 and limited.headers["Retry-After"] == "2"
+        blocked = client.post("/actuator/rack2-hvac/command", json={"value": 1}, headers=headers)
+        assert blocked.status_code == 200 and blocked.json["status"] == "blocked"
+
+    assert sent == ["rack2-alarm"]
+    row = json.loads(log_path.read_text(encoding="utf-8").splitlines()[0])
+    assert row["action"] == "allow" and row["rule_id"] == "UPSTREAM_RATE_LIMIT"
+
+
+def test_disconnected_controller_returns_service_unavailable(tmp_path):
+    with serve(Flask("offline")) as controller:
+        app = create_app(controller, auth_token="test-only", log_path=tmp_path / "decisions.jsonl",
+                         start_poller=False)
+
+    response = app.test_client().get("/health")
+
+    assert response.status_code == 503
+
+
+def test_stalled_controller_times_out_in_under_a_second(tmp_path):
+    plant = Flask("slow")
+
+    @plant.get("/health")
+    def health():
+        sleep(1.2)
+        return {"status": "ok"}
+
+    with serve(plant) as controller:
+        app = create_app(controller, auth_token="test-only", log_path=tmp_path / "decisions.jsonl",
+                         start_poller=False)
+        started = perf_counter()
+        response = app.test_client().get("/health")
+        elapsed = perf_counter() - started
+
+    assert response.status_code == 504
+    assert elapsed < 1.0
+
+def test_demo_status_shows_racks_judgments_and_expired_snapshot(tmp_path, monkeypatch):
+    plant = Flask("plant")
+    add_snapshot(plant)
+    now = [10.0]
+    monkeypatch.setattr("layer.proxy.perf_counter", lambda: now[0])
+
+    with serve(plant) as controller:
+        app = create_app(controller, auth_token="test-only", log_path=tmp_path / "decisions.jsonl",
+                         start_poller=False)
+        client = app.test_client()
+        app.extensions["safety_layer"].poll_once()
+        client.post("/simulation/tick")
+        status = client.get("/layer/status")
+
+        assert status.status_code == 200
+        assert status.json["tick"] == 40
+        assert status.json["available"]
+        assert len(status.json["racks"]) == 10
+        assert status.json["racks"]["2"]["commanded"]["door_lock"] == 0.0
+        assert status.json["recent_decisions"][-1]["rule_id"] == "ROUTE"
+
+        now[0] += 3.0
+        expired = client.get("/layer/status").json
+        assert not expired["available"]
+        assert expired["error"] == "controller snapshot is stale"
+        assert client.post(
+            "/actuator/rack2-hvac/command", json={"value": 1},
+            headers={"Authorization": "Bearer test-only"},
+        ).json["status"] == "blocked"

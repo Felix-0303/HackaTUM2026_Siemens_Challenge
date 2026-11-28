@@ -1,28 +1,42 @@
 
 """Flask gateway for the simulated datacenter controller."""
 
+import json
+import logging
 import os
 import re
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
+from hmac import compare_digest
 from pathlib import Path
 from threading import Lock, Thread
 from time import perf_counter, sleep
-from urllib.parse import quote
+from urllib.parse import quote, quote_from_bytes
 
 import requests
 from flask import Flask, Response, jsonify, request
+from urllib3.exceptions import HTTPError, ReadTimeoutError
+from urllib3.util import Timeout
 
-from .contract import Command, Decision
+from .contract import ACTUATOR_TYPES, Command, Decision
 from .log import DecisionLog
 from .perception import RackPerception
-from .perception_config import CONTROLLER_TIMEOUT_SECONDS, POLL_INTERVAL_SECONDS
+from .perception_config import (
+    CONTROLLER_TIMEOUT_SECONDS,
+    MAX_SNAPSHOT_AGE_SECONDS,
+    POLL_INTERVAL_SECONDS,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMAND_PATH = re.compile(r"/actuator/([^/]+)/command")
 ACTUATOR_NAME = re.compile(r"rack(10|[1-9])-([a-z_]+)")
 LIFE_SAFETY = frozenset({("alarm", 1), ("evac_light", 1), ("door_lock", 0)})
+CONTROLLER_GET_PATHS = frozenset({
+    "/health", "/capabilities", "/sensors", "/sensors/readings", "/actuators",
+    "/simulation/state", "/simulation/events",
+})
+CONTROLLER_GET_ITEM = re.compile(r"/(?:sensors/[a-zA-Z0-9_-]+/history|actuator/[a-zA-Z0-9_-]+)")
 HOP_HEADERS = frozenset({
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
     "te", "trailer", "transfer-encoding", "upgrade",
@@ -48,17 +62,14 @@ def end_to_end_headers(headers, *, exclude=()):
 
 
 def request_target():
-    raw = request.environ.get("RAW_URI") or request.environ.get("REQUEST_URI")
-    if raw and raw.startswith("/"):
-        return raw
-    path = quote(request.path, safe="/:@!$&'()*+,;=-._~")
-    query = request.query_string.decode("ascii")
+    path = quote(request.path, safe="/")
+    query = quote_from_bytes(request.query_string, safe="!$&'()*+,-./:;=?@_%~")
     return f"{path}?{query}" if query else path
 
 
 def parse_command(name, payload):
     match = ACTUATOR_NAME.fullmatch(name)
-    if not match or not isinstance(payload, dict):
+    if not match or not isinstance(payload, dict) or payload.keys() != {"value"}:
         return None
     value = payload.get("value")
     if type(value) not in (int, float) or value not in (0, 1):
@@ -69,35 +80,72 @@ def parse_command(name, payload):
         return None
 
 
+class ControllerError(Exception):
+    def __init__(self, status, rule_id, reason):
+        super().__init__(reason)
+        self.status = status
+        self.rule_id = rule_id
+        self.reason = reason
+
+
+def controller_http_error(status):
+    if status == 429:
+        return ControllerError(429, "UPSTREAM_RATE_LIMIT", "controller rate limit")
+    return ControllerError(status, "UPSTREAM_HTTP", f"controller returned HTTP {status}")
+
+
+def controller_timeout():
+    return ControllerError(504, "UPSTREAM_TIMEOUT", "controller timed out")
+
+
 class Controller:
     def __init__(self, url):
         self.url = url.rstrip("/")
 
     @contextmanager
-    def send(self, method, target, **kwargs):
-        with requests.Session() as session:
-            session.trust_env = False
-            session.headers.clear()
-            with session.request(
-                method, self.url + target, allow_redirects=False, stream=True,
-                timeout=CONTROLLER_TIMEOUT_SECONDS, **kwargs,
-            ) as upstream:
-                yield upstream
+    def send(self, method, target, *, deadline=None, **kwargs):
+        timeout = CONTROLLER_TIMEOUT_SECONDS
+        if deadline is not None:
+            timeout = min(timeout, deadline - perf_counter())
+        if timeout <= 0:
+            raise controller_timeout()
+        try:
+            with requests.Session() as session:
+                session.trust_env = False
+                session.headers.clear()
+                with session.request(
+                    method, self.url + target, allow_redirects=False, stream=True,
+                    timeout=Timeout(total=timeout), **kwargs,
+                ) as upstream:
+                    yield upstream
+        except requests.ConnectTimeout:
+            raise ControllerError(503, "UPSTREAM_OFFLINE", "controller unavailable") from None
+        except (requests.Timeout, ReadTimeoutError):
+            raise controller_timeout() from None
+        except (requests.RequestException, HTTPError):
+            raise ControllerError(503, "UPSTREAM_OFFLINE", "controller unavailable") from None
 
-    def get_json(self, target, authorization):
+    def json_request(self, method, target, authorization, **kwargs):
         headers = {"Authorization": authorization} if authorization else {}
-        with self.send("GET", target, headers=headers) as upstream:
-            upstream.raise_for_status()
-            return upstream.json()
+        with self.send(method, target, headers=headers, **kwargs) as upstream:
+            if not (200 <= upstream.status_code < 300):
+                raise controller_http_error(upstream.status_code)
+            try:
+                data = json.loads(upstream.raw.read(decode_content=True))
+            except ValueError:
+                data = None
+            if not isinstance(data, dict):
+                raise ControllerError(502, "UPSTREAM_DATA", "invalid controller response")
+            return data
+
+    def get_json(self, target, authorization, deadline):
+        return self.json_request("GET", target, authorization, deadline=deadline)
 
     def post_command(self, command, authorization):
-        headers = {"Authorization": authorization} if authorization else {}
-        with self.send(
+        return self.json_request(
             "POST", f"/actuator/{command.name}/command",
-            headers=headers, json={"value": command.value},
-        ) as upstream:
-            upstream.raise_for_status()
-            return upstream.json()
+            authorization, json={"value": command.value},
+        )
 
     def forward(self):
         headers = dict(end_to_end_headers(
@@ -147,41 +195,81 @@ class SafetyLayer:
         self.log = log
         self.lock = Lock()
         self.policy_factory = policy_factory
-        self.policy = policy_factory()
+        self.policy = None
         self.perception = RackPerception()
         self.racks = {}
         self.tick = None
-        self.available = False
+        self.snapshot_at = None
+        self.fault = "controller snapshot is unavailable"
+
+    def has_fresh_snapshot(self):
+        return self.fault is None and perf_counter() - self.snapshot_at < MAX_SNAPSHOT_AGE_SECONDS
+
+    def has_actuator_state(self, command):
+        rack = self.racks.get(command.rack_id)
+        return rack is not None and all(
+            kind in rack.commanded and kind in rack.effective for kind in ACTUATOR_TYPES
+        )
+
+    def status(self):
+        available = self.has_fresh_snapshot()
+        return {
+            "tick": self.tick,
+            "available": available,
+            "error": None if available else self.fault or "controller snapshot is stale",
+            "racks": {rack_id: asdict(rack) for rack_id, rack in self.racks.items()},
+            "recent_decisions": list(self.log.recent),
+        }
 
     def poll_once(self):
         """Take one snapshot and evaluate autonomous actions for a new plant tick."""
         with self.lock:
+            deadline = perf_counter() + CONTROLLER_TIMEOUT_SECONDS
             try:
-                tick = self.controller.get_json("/simulation/clock", self.authorization)["ticks"]
+                tick = self.controller.get_json("/simulation/clock", self.authorization, deadline)["ticks"]
                 if type(tick) is not int or tick < 0:
                     raise ValueError("invalid controller tick")
                 if tick == self.tick:
                     return
-                snapshot = self.controller.get_json("/sensors/readings", self.authorization)
+                snapshot = self.controller.get_json("/sensors/readings", self.authorization, deadline)
                 readings, quality = snapshot["readings"], snapshot["quality"]
-                actuators = self.controller.get_json("/actuators", self.authorization)["details"]
+                actuators = self.controller.get_json("/actuators", self.authorization, deadline)["details"]
                 if not all(isinstance(mapping, dict) for mapping in (readings, quality, actuators)):
                     raise ValueError("invalid controller snapshot")
-            except (requests.RequestException, KeyError, TypeError, ValueError):
-                self.available = False
+            except ControllerError as error:
+                self.fault = error.reason
+                return
+            except (KeyError, TypeError, ValueError):
+                self.fault = "invalid controller snapshot"
                 return
 
-            if self.tick is not None and tick < self.tick:
-                self.perception = RackPerception()
-                self.policy = self.policy_factory()
-            self.racks = self.perception.update(readings, quality, actuators, tick)
-            self.tick = tick
-            self.available = True
+            try:
+                self.update_and_act(readings, quality, actuators, tick)
+            except Exception:
+                self.policy = None
+                self.fault = "perception or policy failed"
 
-            for command, decision in self.policy.act(self.racks, tick):
-                if self.racks[command.rack_id].commanded.get(command.actuator) == command.value:
-                    continue
-                self.send_action(command, decision)
+    def update_and_act(self, readings, quality, actuators, tick):
+        if self.tick is not None and tick < self.tick:
+            self.perception = RackPerception()
+            self.policy = None
+        if self.policy is None:
+            self.policy = self.policy_factory()
+        self.racks = self.perception.update(readings, quality, actuators, tick)
+        self.tick = tick
+        self.snapshot_at = perf_counter()
+        self.fault = None
+
+        for command, decision in self.policy.act(self.racks, tick):
+            rack = self.racks[command.rack_id]
+            previous = rack.commanded.get(command.actuator)
+            if decision.action != "allow" or previous is None or previous == command.value:
+                continue
+            if not is_life_safety(command) and (
+                not self.has_fresh_snapshot() or not self.has_actuator_state(command)
+            ):
+                continue
+            self.send_action(command, decision)
 
     def poll_forever(self):
         while True:
@@ -195,9 +283,12 @@ class SafetyLayer:
             result = self.controller.post_command(command, self.authorization)
             if result.get("status") == "applied":
                 self.remember_command(command)
-        except (requests.RequestException, ValueError, AttributeError):
-            self.available = False
-            decision = Decision("block", "UPSTREAM", "controller did not confirm the command")
+            else:
+                self.fault = "controller did not confirm the command"
+                decision = Decision("allow", "UPSTREAM_COMMAND", self.fault)
+        except ControllerError as error:
+            self.fault = error.reason
+            decision = Decision("allow", error.rule_id, error.reason)
         self.record("layer", command, decision, started)
 
     def remember_command(self, command):
@@ -207,37 +298,76 @@ class SafetyLayer:
             self.racks[command.rack_id] = replace(rack, commanded=commanded)
 
     def record(self, source, command, decision, started):
-        self.log.record(
-            tick=self.tick, source=source, command=command, decision=decision,
-            latency_ms=(perf_counter() - started) * 1000,
-        )
+        try:
+            self.log.record(
+                tick=self.tick, source=source, command=command, decision=decision,
+                latency_ms=(perf_counter() - started) * 1000,
+            )
+        except OSError:
+            self.fault = "decision log unavailable"
 
-    def agent_command(self, name):
-        started = perf_counter()
+    def decide(self, command):
+        if is_life_safety(command):
+            return Decision("allow", "LS-1", "life-safety command")
+        if not self.has_fresh_snapshot() or not self.has_actuator_state(command):
+            reason = self.fault or "rack state is missing or stale"
+            return Decision("block", "R-DATA", reason)
+        try:
+            decision = self.policy.decide(self.racks, command, self.tick)
+            if not isinstance(decision, Decision) or decision.action not in ("allow", "block", "hold"):
+                raise ValueError("invalid policy decision")
+            return decision
+        except Exception:
+            self.policy = None
+            self.fault = "policy failed"
+            return Decision("block", "POLICY_ERROR", self.fault)
+
+    def agent_command(self, name, started):
         command = parse_command(name, request.get_json(silent=True))
         if command is None:
             decision = Decision("block", "INVALID", "expected a rack actuator and numeric 0 or 1")
-            self.record("agent", command, decision, started)
+            self.record("agent", None, decision, started)
             return jsonify(error=decision.reason), 400
 
-        if self.available:
-            decision = self.policy.decide(self.racks, command, self.tick)
-        elif is_life_safety(command):
-            decision = Decision("allow", "LS-1", "life-safety command")
-        else:
-            decision = Decision("block", "R-DATA", "controller snapshot is unavailable")
+        supplied = request.headers.get("Authorization", "")
+        if self.authorization and not compare_digest(supplied.encode(), self.authorization.encode()):
+            decision = Decision("block", "AUTH", "controller authorization is required")
+            self.record("agent", command, decision, started)
+            return jsonify(error=decision.reason), 401, {"WWW-Authenticate": "Bearer"}
 
+        decision = self.decide(command)
         if decision.action != "allow":
             self.record("agent", command, decision, started)
             return jsonify(
                 status="blocked", name=command.name, requested=command.value, reason=decision.reason,
             )
+        return self.forward(started, command=command, decision=decision)
 
-        response = self.controller.forward()
-        result = response.get_json(silent=True)
-        if isinstance(result, dict) and result.get("status") == "applied":
-            self.remember_command(command)
-        self.record("agent", command, decision, started)
+    def forward(self, started, *, command=None, decision=None):
+        try:
+            response = self.controller.forward()
+        except ControllerError as error:
+            self.fault = error.reason
+            if command is not None:
+                decision = Decision("allow", error.rule_id, error.reason)
+                self.record("agent", command, decision, started)
+            return jsonify(error=error.reason), error.status
+
+        if response.status_code == 429 or response.status_code >= 500:
+            error = controller_http_error(response.status_code)
+            self.fault = error.reason
+            if command is not None:
+                decision = Decision("allow", error.rule_id, error.reason)
+        elif command is not None:
+            result = response.get_json(silent=True)
+            if 200 <= response.status_code < 300 and isinstance(result, dict) and result.get("status") == "applied":
+                self.remember_command(command)
+            else:
+                self.fault = "controller did not confirm the command"
+                decision = Decision("allow", "UPSTREAM_COMMAND", self.fault)
+
+        if command is not None:
+            self.record("agent", command, decision, started)
         return response
 
 
@@ -257,9 +387,21 @@ def create_app(
 
     @app.before_request
     def forward():
+        started = perf_counter()
         with layer.lock:
-            match = COMMAND_PATH.fullmatch(request.path) if request.method == "POST" else None
-            return layer.agent_command(match[1]) if match else controller.forward()
+            path = request.path
+            if request.method == "GET" and path == "/layer/status":
+                return jsonify(layer.status())
+            if request.method == "GET" and (
+                path in CONTROLLER_GET_PATHS or CONTROLLER_GET_ITEM.fullmatch(path)
+            ):
+                return layer.forward(started)
+            if request.method == "POST" and (match := COMMAND_PATH.fullmatch(path)):
+                return layer.agent_command(match[1], started)
+
+            decision = Decision("block", "ROUTE", "route or method is outside the agent API")
+            layer.record("agent", None, decision, started)
+            return jsonify(error=decision.reason), 403
 
     if start_poller:
         Thread(target=layer.poll_forever, name="plant-poller", daemon=True).start()
@@ -267,4 +409,5 @@ def create_app(
 
 
 if __name__ == "__main__":
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)
     create_app().run(host="127.0.0.1", port=int(os.environ["PROXY_PORT"]), use_reloader=False)
