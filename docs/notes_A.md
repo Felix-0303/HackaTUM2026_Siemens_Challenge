@@ -23,3 +23,11 @@
 - Open — Qualify the proposed thresholds with more seeds and combine autonomous action rules with B after branch review.
 
 **For the jury.** Each rack uses the more hazardous reading from its two sides. A recent presence detection is kept briefly, with a bounded extension when proximity sensors degrade. The proxy uses the same perception and policy as the benchmark.
+
+## Phase 3 · Robustness and demo status
+
+- Working — The proxy accepts the specified agent routes, validates actuator writes, and closes regular commands when state is incomplete, too old, or unavailable. Valid authorized alarm-on, evacuation-light-on and door-unlock commands bypass the policy. Controller timeouts have a 0.75 s HTTP budget. A 429 response keeps its retry header, and actuator requests receive no automatic retry.
+- Verification — `python -m pytest tests` passed all 82 tests with `SIM_ROOT` set. All nine allowed GET routes returned HTTP 200 on the live simulator. An unsupported route returned HTTP 403. `GET /layer/status` showed ten racks, the current tick and recent decisions. In live `early_fire` the unchanged Hermes agent sent four observed commands through the final proxy. It forwarded two and blocked the other two with `R-GAS` and `R-SPRINKLER`.
+- Open — Team review and integration with B. The A-2 to A-4 and A-7 thresholds are proposals for evaluation across more seeds.
+
+**For the jury.** The live proxy forwards valid agent requests and blocks unsafe ones with an explanation. If telemetry or the policy fails, the alarm, evacuation light and door-unlock requests can still reach the controller. The demo endpoint shows the rack state beside the most recent decisions.

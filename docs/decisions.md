@@ -45,6 +45,9 @@ The pitch answers come from this table. Status: **fixed** (given or confirmed),
 | A-4 | Hazard bands | Fire at temperature >= 60, smoke >= 5, or CO2 >= 2000; warning at temperature >= 40 | Match the temperature, smoke and CO2 bands already used by the reference and use the worse of top and bottom | B-6 and custom snapshot tests | proposal |
 | A-5 | Snapshot polling | 1 s cadence; use the controller clock tick to skip duplicate updates | Match the plant frequency and count hold time in plant ticks | Decision 8 and Siemens GET /simulation/clock | fixed |
 | A-6 | Rack sensor quality | All eight temperature, smoke, CO2 and proximity readings must be finite and good | Mark a rack uncertain when any input to its perception degrades; a stale positive hazard stays visible | Contract quality entry and custom stale/missing snapshot tests | proposal |
+| A-7 | Maximum snapshot age | 2.5 s since the last new tick | Fail closed when polling stalls and tolerate ordinary 1 Hz scheduling jitter | Frozen-clock HTTP behavior test and decision 8 | proposal |
+| A-8 | Demo decision history | Latest 20 decisions in memory since proxy start | Keep the status response small and preserve the complete on-disk JSONL for analysis | GET /layer/status behavior test | proposal |
+| A-9 | Agent command validation | Canonical rack actuator, JSON numeric 0 or 1, controller bearer authorization when configured | Validate before policy evaluation so invalid or unauthenticated requests cannot enter a hold queue | Siemens reference client and HTTP validation tests | proposal |
 
 ## Metrics we report
 
