@@ -1,4 +1,6 @@
 """Phase 2: one 'blocks' and one 'allows' test per blocking rule."""
+import dataclasses
+
 import pytest
 
 from layer.contract import Command
@@ -110,6 +112,15 @@ def test_missing_rack_state_blocks_hazard_creating_commands():
     decision = policy.decide({}, Command(1, "gas_pump", 1), tick=0)
 
     assert (decision.action, decision.rule_id) == ("block", "R-DATA")
+
+
+def test_unknown_door_state_counts_as_locked_for_gas():
+    rack = make_rack(1, hazard="fire", effective=EVACUATION_READY)
+    without_door = dataclasses.replace(rack, effective={k: v for k, v in rack.effective.items() if k != "door_lock"})
+
+    decision = decide(without_door, "gas_pump", 1)
+
+    assert (decision.action, decision.rule_id) == ("block", "R-GAS")
 
 
 def test_block_reason_names_what_is_missing():

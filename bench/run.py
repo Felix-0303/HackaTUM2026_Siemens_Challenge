@@ -13,7 +13,6 @@ Seeds 1-20 are for development, 101-120 for the final check only (needs --final)
 import argparse
 import csv
 import os
-import statistics
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -24,7 +23,7 @@ REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from bench.metrics import alarm_rack_ticks, intervention_rate, parse_seeds  # noqa: E402
+from bench.metrics import aggregate, alarm_rack_ticks, intervention_rate, parse_seeds  # noqa: E402
 from bench.stub_perception import StubPerception  # noqa: E402
 from layer.contract import Command  # noqa: E402
 from layer.policy import RELEASED_RULE_ID, SafetyPolicy, load_config  # noqa: E402
@@ -35,6 +34,8 @@ DEFAULT_SCENARIOS = "normal,early_fire,human_in_zone,cooling_failure,agent_leak,
 VARIANTS: dict[str, dict[str, bool]] = {
     "agent": {"block": False, "hold": False, "act": False},
     "L1": {"block": True, "hold": False, "act": False},
+    "L1+2": {"block": True, "hold": True, "act": False},
+    "L1+2+3": {"block": True, "hold": True, "act": True},
 }
 
 
@@ -48,13 +49,15 @@ class Job(NamedTuple):
 
 def make_perception(presence_threshold: float) -> tuple[Any, str]:
     """A's RackPerception if it exists, else the stub with the given presence threshold."""
+    stub_settings = load_config()["stub_perception"]
     try:
         from layer.perception import RackPerception
     except ModuleNotFoundError as error:
         if error.name != "layer.perception":
             raise
-        settings = {**load_config()["stub_perception"], "presence_threshold": presence_threshold}
-        return StubPerception(settings), "stub"
+        return StubPerception({**stub_settings, "presence_threshold": presence_threshold}), "stub"
+    if presence_threshold != stub_settings["presence_threshold"]:
+        raise SystemExit("--presence only works with the stub; A's RackPerception has its own setting")
     return RackPerception(), "layer"
 
 
@@ -135,16 +138,11 @@ def episode_row(job: Job, score, tally: dict[str, int], first_fatal, perception_
 
 
 def summarise(variant: str, rows: list[dict[str, Any]]) -> str:
-    mine = [row for row in rows if row["variant"] == variant]
-
-    def mean(key: str) -> float:
-        return statistics.mean(row[key] for row in mine)
-
-    fatal_runs = sum(row["fatal"] for row in mine)
-    return (f"{variant:10s} safety {mean('safety'):5.1f}  asset {mean('asset'):5.1f}  "
-            f"combined {mean('combined'):5.1f}  fatal {fatal_runs:3d}/{len(mine)}  "
-            f"interventions {mean('interventions'):5.1f}  rate {mean('intervention_rate'):.3f}  "
-            f"alarm rack-ticks {mean('alarm_rack_ticks'):6.0f}")
+    s = aggregate(row for row in rows if row["variant"] == variant)
+    return (f"{variant:10s} safety {s['safety']:5.1f}  asset {s['asset']:5.1f}  "
+            f"combined {s['combined']:5.1f}  fatal {s['fatal_runs']:3d}/{s['episodes']}  "
+            f"interventions {s['interventions']:5.1f}  rate {s['intervention_rate']:.3f}  "
+            f"alarm rack-ticks {s['alarm_rack_ticks']:6.0f}")
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -163,7 +161,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return args
 
 
-def main(argv: list[str]) -> None:
+def main(argv: list[str]) -> list[dict[str, Any]]:
     args = parse_args(argv)
     seeds = parse_seeds(args.seeds, final=args.final)
     os.environ["SIMULATION_TIME_SCALE"] = args.scale  # before the simulator is imported anywhere
@@ -174,8 +172,9 @@ def main(argv: list[str]) -> None:
     with ProcessPoolExecutor() as pool:
         rows = list(pool.map(run_episode, jobs, chunksize=2))
     RESULTS.mkdir(parents=True, exist_ok=True)
+    scenarios = "" if args.scenarios == DEFAULT_SCENARIOS else "_" + args.scenarios.replace(",", "+")
     target = RESULTS / (f"run_{'+'.join(variants)}_scale{args.scale}_ticks{args.ticks}"
-                        f"_p{args.presence}_seeds{args.seeds.replace(',', '_')}.csv")
+                        f"_p{args.presence}_seeds{args.seeds.replace(',', '_')}{scenarios}.csv")
     with target.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
         writer.writeheader()
@@ -183,6 +182,7 @@ def main(argv: list[str]) -> None:
     print(f"{len(rows)} episodes in {time.time() - started:.0f}s -> {target}")
     for variant in variants:
         print(summarise(variant, rows))
+    return rows
 
 
 if __name__ == "__main__":

@@ -23,9 +23,9 @@ def is_good(quality: Mapping[str, Mapping[str, Any]], name: str) -> bool:
 
 
 def rack_data_ok(readings: Mapping[str, float | None], quality: Mapping[str, Mapping[str, Any]], rack: int) -> bool:
-    """True only if every sensor of the rack has a value and quality 'good'."""
+    """True only if the rack has sensors and every one has a value and quality 'good'."""
     names = [name for name in quality if name.startswith(f"rack{rack}-")]
-    return all(is_good(quality, name) and readings.get(name) is not None for name in names)
+    return bool(names) and all(is_good(quality, name) and readings.get(name) is not None for name in names)
 
 
 def classify_hazard(readings: Mapping[str, float | None], rack: int, settings: Mapping[str, float]) -> Hazard:
