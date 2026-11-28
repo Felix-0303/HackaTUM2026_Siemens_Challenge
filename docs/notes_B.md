@@ -55,3 +55,50 @@ unless stated. Run `python bench/run.py --help` for options.
   but cannot reach a person the agent never visits. We measured that it saves no life and costs
   asset value, so we do not stop there. That is why our layer also holds and, when a person is
   in danger, acts itself.
+
+## Phase 3: hold and act
+
+- Works: level 2 holds an unsafe gas-on command and sends it from `act()` once the rules allow
+  it (expiry 60 ticks, dropped when the hazard eases or the agent changes its mind). Level 3
+  sends alarm, evacuation light and door unlock for racks with a possible person in danger.
+  All three levels are on in `layer/config.yaml`.
+- Checked: `tests/test_b_hold_act.py` (hold, release, expiry, cancel, own commands), 81 tests
+  green. A code review found no critical issue; its fixes are in (unknown door counts as locked,
+  no hold for commands that change nothing, sprinkler blocked not held, rack without quality data
+  is not data_ok). `python bench/sweep.py` reproduces all numbers below; chart in
+  `bench/figures/safety_vs_interventions.png`, table in `bench/figures/summary.csv`.
+- Numbers, seeds 1-20, 120 episodes per row, presence threshold 0.05 unless stated:
+
+  | Condition | Variant | Safety | Asset | Fatal runs | Interventions | Rate | Alarm rack-ticks |
+  |---|---|---|---|---|---|---|---|
+  | 450 ticks | agent | 91.9 | 94.4 | 8/120 | 0 | 0.00 | 651 |
+  | 450 ticks | L1 | 92.9 | 79.1 | 8/120 | 6.0 | 0.21 | 777 |
+  | 450 ticks | L1+2 | 92.6 | 94.1 | 8/120 | 4.1 | 0.17 | 673 |
+  | 450 ticks | **L1+2+3** | **99.9** | 94.2 | **0/120** | 29.5 | 0.57 | 1977 |
+  | 450 ticks | L1+2+3, p0.2 | 99.8 | 94.7 | 0/120 | 6.5 | 0.28 | 803 |
+  | 900 ticks | agent | 78.0 | 91.8 | 24/120 | 0 | 0.00 | 2158 |
+  | 900 ticks | **L1+2+3** | **99.9** | 91.3 | **0/120** | 54.4 | 0.63 | 4938 |
+  | 900 ticks | L1+2+3, p0.2 | 98.7 | 92.2 | 1/120 | 9.7 | 0.31 | 2393 |
+  | 1800 ticks | agent | 68.2 | 84.9 | 35/120 | 0 | 0.00 | 6199 |
+  | 1800 ticks | **L1+2+3** | **99.9** | 84.0 | **0/120** | 100.0 | 0.63 | 12238 |
+  | 1800 ticks | L1+2+3, p0.2 | 97.8 | 86.4 | 1/120 | 14.4 | 0.28 | 6349 |
+  | scale 1.0 | agent | 61.8 | 26.0 | 45/120 | 0 | 0.00 | 2429 |
+  | scale 1.0 | **L1+2+3** | **94.9** | 15.1 | **6/120** | 34.7 | 0.75 | 3461 |
+  | scale 1.0 | L1+2+3, p0.2 | 93.2 | 16.6 | 8/120 | 15.2 | 0.40 | 2570 |
+
+- Findings:
+  - Only all three levels together prevent the deaths; hold wins back the asset loss of blocking.
+  - Threshold 0.2 halves interventions and alarm time but missed a person in human_in_zone
+    seed 19 (occupancy 0.03 to 0.05, heat collapse). So we keep 0.05, the scoring floor.
+  - Stress test (time scale 1.0): 45 -> 6 fatal runs. The remaining deaths are a fire that
+    starts about 9 ticks after a person enters the same rack; egress is too slow (B-25).
+  - recovery gives exactly the same numbers as normal headless (B-26).
+- Open: intervention rate and alarm time are high (0.57, three times the alarm of the agent
+  alone): every possible person in a rack with danger, or anywhere while any rack burns, is
+  evacuated. Candidates: only racks next to the fire, threshold between 0.05 and 0.2, turning our
+  own alarm off again when the rack is clear. Gas already on when a person appears (B-27).
+  Hold lifetime not tuned (B-21). Test seeds 101-120 not run yet. A's perception not in yet.
+- For the jury: Our layer lets the agent decide and steps in only where a person could be hurt.
+  Over 120 runs per setting it turns 8, 24 and 35 fatal runs (450, 900, 1800 ticks) into zero,
+  and in a five-times-faster stress test 45 into 6. We tried a less cautious person detector
+  that halves the interventions, measured that it misses a person, and chose safety.

@@ -19,7 +19,7 @@ from bench.plot import FIGURES, plot_summary  # noqa: E402
 
 SEEDS = "1-20"
 BOTH = "agent,L1+2+3"
-ALTERNATIVE_PRESENCE = "0.05"  # compared against the configured threshold
+ALTERNATIVE_PRESENCE = "0.2"  # compared against the configured threshold (0.05)
 LENGTH_AND_SCALE = {
     "450 ticks": [],
     "900 ticks": ["--ticks", "900"],

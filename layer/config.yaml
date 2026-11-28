@@ -15,7 +15,7 @@ policy:
 
 # B-2: stand-in perception for the benchmark until layer/perception.py (owner A) exists.
 stub_perception:
-  presence_threshold: 0.2     # B-4: same safety as 0.05 in our runs, half the interventions
+  presence_threshold: 0.05    # B-4: scoring floor; 0.2 halves interventions but missed a person (B-23)
   presence_hold_ticks: 30     # B-5: a person seen stays possible for 30 ticks (baseline value)
   fire_smoke: 5.0             # B-6: same fire band as the reference agent
   fire_co2: 2000.0
