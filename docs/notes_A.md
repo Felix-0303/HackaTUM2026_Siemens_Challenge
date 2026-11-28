@@ -192,3 +192,77 @@ The grid ran as a simulator experiment alongside the production implementation.
 We tested five response windows against the same 90 simulator cases.
 We required each case to preserve its safety outcomes before comparing the number of interventions.
 The selected development setting saved 62 interventions across those cases.
+
+## Final pitch ablation
+
+### Run from this checkout
+
+Branch `feat/a-pitch-final`. Use the Python 3.13 project environment and the Siemens controller
+outside Git. The simulator runs headless at 5.0 time scale for 450 ticks. The same Hermes
+lookup-table replica visits one rack per 16 ticks in every variant. The external actuator
+faults and the scenario/seed inputs are paired across the seven variants.
+
+| Variant | Active feature |
+|---|---|
+| agent | Agent commands directly to the simulated controller |
+| early | Actuator prerequisites before suppression, including verified rack isolation before water |
+| late | Existing automatic alarm, escape lighting and unlock for people in danger |
+| wrong | Occupancy and damaged-data gates, plus stopping unsafe sprinkler use and guarding reconnection |
+| actuator | Verify effective response, surface failed or unconfirmed effects and guard dependent commands |
+| all | Production rules and proxy guards with room-wide evacuation |
+| all_spatial | Same implementation with spatial filtering of automatic evacuation only |
+
+The first three single-feature variants share the existing policy checks. In isolation, the
+benchmark narrows gas eligibility to prerequisites (early) or occupancy and data (wrong). The
+combined variants use the normal production decision procedure. The actuator feature also covers
+dependencies that another rule may already hold or block. The variant differences therefore measure
+marginal safeguards with some overlap. The headless clock does not measure network latency.
+
+The six native scenarios use seeds 101?110. The three calibrated scenarios use the first ten
+surviving reference cases from the unchanged preset scales 0.18, 0.05 and 0.18. The initial seed
+pool for those starts was 101?120. Only four occupied-fire candidates qualified, so the pool was
+extended to unused seeds through 200. Case selection uses the same feasibility reference and is
+completed before scoring the seven variants. The case manifest marks the original reserved and
+extended calibrated cases. All variants follow the reference agent's lookup table.
+
+Each scenario has five cases with a deterministic additional native actuator fault. It affects
+alarm or escape lighting for 48 ticks, beginning six ticks before the target rack's first
+scheduled visit. The target is the first initially active fire rack when present, otherwise a
+seed-selected rack. The other five cases retain the controller's native fault dynamics. Report
+both fault injection and actual command/effect mismatch. A fault in an actuator that receives
+no activating command does not measure a failed execution.
+
+The readback API uses `/layer/status.actuator_feedback`. This records pending, confirmed,
+unconfirmed, faulted or unavailable states for monitored commands. The irrigation unit test
+uses the exact same effect gate to prevent a pump start until the simulated valve opens.
+`SAFETY_SPATIAL_EVACUATION=1` opts into spatial automatic evacuation. Separate hazards,
+uncertain telemetry, spread into an adjacent rack, or a questionable exit route retain the
+room-wide policy. Agent life-safety requests have the normal authorized path in both modes.
+
+```powershell
+$finalDir = 'C:\Users\danie\Documents\HackaTUM-experiments\pitch-final-20261128'
+.\.venv\Scripts\python.exe -B (Join-Path $finalDir 'select_unseen_cases.py') --directory $finalDir
+.\.venv\Scripts\python.exe -B (Join-Path $finalDir 'pitch_benchmark.py') --cases (Join-Path $finalDir 'pitch-cases.csv') --output (Join-Path $finalDir 'final') --workers 12
+```
+
+The output paths are created once. Copy the scripts to a fresh experiment directory when
+rebuilding the manifest, or reuse the existing manifest for a reproducible run in a fresh output
+directory. The files `pitch-table.md`, `kpis.csv` and `runs.csv` hold the slide summary,
+per-scenario and fault-stratified KPIs, and per-seed data.
+
+### Verification before the final run
+
+The 110 repository tests passed. The 14-run pilot matched the original agent-only
+benchmark on the control case and confirmed that the fault reached a requested actuator.
+The paired transfer experiment uses the exact same feedback class in the Siemens simulator
+and in a small simulated irrigation plant. The working breaker cleared its prerequisite
+at tick 1 and the working valve at tick 4. The stuck breaker was flagged as faulted
+and the stuck valve as unconfirmed. Neither passed the follow-up gate.
+See the experiment's actuator-transfer-demo.csv for those four trials.
+
+The frozen manifest has 82 cases in the original reserved range and eight extended calibrated
+cases, six for occupied fire and two for cascade spread.
+
+### Measured result
+
+Pending completion of the paired runs.
