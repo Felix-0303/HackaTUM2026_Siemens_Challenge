@@ -195,6 +195,12 @@ The selected development setting saved 62 interventions across those cases.
 
 ## Final pitch ablation
 
+> **Final scope for the pitch:** the selected solution is the production combination of all four
+> safeguards with room-wide evacuation (`all`). Spatial evacuation (`all_spatial`) was measured as
+> an optional experiment and is not part of the selected solution or its headline claims. Only
+> behavior present in the implementation and metrics actually computed by the benchmark count as
+> results. Proposals, unimplemented ideas and metrics that were not calculated are out of scope.
+
 ### Run from this checkout
 
 Branch `feat/a-pitch-final`. Use the Python 3.13 project environment and the Siemens controller
@@ -278,9 +284,17 @@ All variants shared the exact initial state and fault schedule within each case.
 | all | 0 | 0 | 134 | 0.0755 | 81.3111 | 0.3051 | 33.0444 | 0 | 27 | 24 |
 | all_spatial | 0 | 0 | 134 | 0.0755 | 81.9444 | 0.3121 | 33.0 | 0 | 27 | 24 |
 
-Compared with the room-wide combination, spatial evacuation used fewer interventions in 1
-cases and more in 2. 0 cases had an increase in at least one of fatalities, harmful gas
-exposure, total exposure, powered-water rack-ticks or trapped rack-ticks.
+The selected pitch result is `all`, the production combination with room-wide evacuation. The
+optional spatial variant had the same fatal cases, fatalities, gas rack-ticks and powered-water
+cases. Its mean intervention count was 33.0000 versus 33.0444 for `all` (a net reduction of four
+interventions over 90 cases); mean fire rack-ticks and hardware loss were slightly higher. This
+small, mixed result does not justify the added spatial behavior, so it is not selected for the
+pitch solution. It can be described only as a measured option that was not adopted.
+
+Compared with the room-wide combination, spatial evacuation used fewer interventions in 1 case
+and more in 2. No case had an increase in fatalities, harmful gas exposure, total exposure,
+powered-water rack-ticks or trapped rack-ticks. This comparison does not establish a meaningful
+overall improvement.
 The two fault strata contain different seeds. Comparisons between variants are paired within each stratum.
 
 The KPI table gives gas exposure summed across occupied rack-ticks in the scoring ledger.
@@ -294,6 +308,7 @@ See pitch-evidence.zip for the evidence, scripts, seed manifest and paired diffe
 ### Three jury sentences
 
 We compared the four safeguards separately and together against the same agent across 90 cases.
-The room-wide combination moved fatal cases from 9 to 0 out of 90.
-Spatial evacuation used 33.0 interventions per run compared with
-33.0444 for the room-wide combination.
+The selected room-wide combination moved fatal cases from 9 to 0 out of 90 and prevented
+powered-water rack-ticks in all 90 cases.
+We also tested spatial evacuation; its small intervention reduction came with slightly higher
+mean fire duration and hardware loss, so it is not part of our selected solution.
