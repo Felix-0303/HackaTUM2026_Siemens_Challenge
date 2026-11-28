@@ -133,3 +133,36 @@ harmful exposure from 76 and 77 occupied rack-ticks to zero.
 We ran ten seeds in each of nine scenarios and tracked people, fire, hardware and interventions separately.
 The protective layer detects residual gas and verifies the sprinkler's power conditions while the agent requests suppression.
 In four delayed cases, the same scripted decision logic reached the endangered rack in 16 to 32 ticks using priority ordering.
+
+## Warning-delay grid search
+
+### Context for a new chat
+
+- Start from `feat/a-nine-scenario-safety` at or after `52d9f97`. Read `AGENTS.md`, `layer/contract.py`, and decision rows A-10 through A-14. Keep Siemens files outside Git and keep credentials in `.env`.
+- The project studies three failure modes. Premature action needs confirmed prerequisites, late action needs an explicit trigger, and an unsafe action needs monitoring during execution. Hermes retains the suppression decision.
+- The revised layer recorded 136 occupied rack-ticks of harmful gas exposure instead of 394 in 90 development cases, with 33.88 instead of 28.91 mean interventions and zero fatalities in both arms. The timing experiment asks whether waiting briefly in an ambiguous warning lets the agent act first while preserving that protection.
+- The grid compares 0, 1, 2, 4 and 8 simulated ticks across the same nine scenarios and ten matched seeds per scenario. Delay applies only to the layer's own evacuation commands when both sides have good measurements, exactly one side reports a modest warning, and no rack reports fire. A confirmed warning, a higher reading, poor data or fire removes eligibility. The current request validation, agent and sprinkler interlock run throughout.
+- The safety gate requires zero fatalities and no per-seed increase in fatal count, harmful gas rack-ticks, exposure dose or powered-water rack-ticks versus zero delay. The preferred eligible result minimizes total interventions. Ties prefer shorter delays. A zero-delay replay must match the previous revised-arm KPIs before its case enters the grid.
+- The 90 scenario-seed pairs are development cases. Three use the previously selected calibrated starts. Seeds 101-120 remain reserved for independent evaluation. The delay rule is a simulator experiment.
+
+### Copy into a new chat
+
+> Continue the warning-delay experiment on `feat/a-nine-scenario-safety`. Start with this section, `AGENTS.md`, `layer/contract.py`, and A-10 through A-14 in the decision register. Compare `run-1/kpis.csv` and `run-1/runs.csv` in the experiment directory before selecting or rerunning a configuration. Keep suppression decisions with the agent and preserve the per-seed safety gate.
+
+### Reproduce on this Windows checkout
+
+Run from the repo root with Siemens `SIM_ROOT` configured in the local `.env`.
+
+```powershell
+$gridDir = 'C:\Users\danie\Documents\HackaTUM-experiments\warning-delay-grid-ffeb436c'
+$env:HACKATUM_SCENARIO_SCREEN_DIR = $gridDir
+$env:HACKATUM_EARLIER_PROTOTYPE_DIR = $gridDir
+$env:PYTHONDONTWRITEBYTECODE = '1'
+.\.venv\Scripts\python.exe -B (Join-Path $gridDir 'warning_delay_grid.py') --workers 12 --output (Join-Path $gridDir 'run-1')
+```
+
+Choose a fresh output directory when rerunning. The local experiment directory contains the existing benchmark kit, `reference-90-cases.csv` and `warning_delay_grid.py`. During execution, `partial.csv` receives a complete group for each finished scenario-seed pair. At completion, `runs.csv` contains the 450 paired result rows and `kpis.csv` contains the per-scenario and overall summaries. If a zero-delay case has no eligible warning, all tested delay values follow the same path on that case. Those result rows are marked `identical-no-eligible-warning`.
+
+### Results
+
+The result snapshot is added below after the 90 paired cases complete.
