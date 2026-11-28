@@ -165,4 +165,30 @@ Choose a fresh output directory when rerunning. The local experiment directory c
 
 ### Results
 
-The result snapshot is added below after the 90 paired cases complete.
+Completed 90 matched development cases and 450 result rows.
+The runner executed 214 episodes. 31 baseline cases contained an eligible warning.
+All zero-delay cases matched the previous revised-arm reference KPIs.
+
+| Delay (ticks) | Fatal cases | Harmful gas rack-ticks | Cases with a worse safety KPI | Mean interventions | Interventions saved |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 0 | 136 | 0 | 33.8778 | 0 |
+| 1 | 0 | 136 | 0 | 33.5444 | 30 |
+| 2 | 0 | 136 | 0 | 33.5 | 34 |
+| 4 | 0 | 136 | 0 | 33.3444 | 48 |
+| 8 | 0 | 136 | 0 | 33.1889 | 62 |
+
+The development grid selected 8 ticks, with 62
+interventions saved across 19 cases relative to immediate action.
+At 8 ticks, fewer interventions occurred in 19 cases and the other 71 matched the control.
+The reductions were 34 in agent_leak, 14 in cooling_failure, 10 in human_in_zone,
+and two each in normal and recovery. The measured exposure dose matched the control in all 90 cases.
+Mean fire rack-ticks rose from 94.2778 to 94.7444. Mean hardware loss rose from 0.3418
+to 0.3427 rack equivalents. Both metrics worsened in two cases.
+This setting has development evidence and is available for a separate check with the reserved seeds.
+The grid ran as a simulator experiment alongside the production implementation.
+
+### Three jury sentences
+
+We tested five response windows against the same 90 simulator cases.
+We required each case to preserve its safety outcomes before comparing the number of interventions.
+The selected development setting saved 62 interventions across those cases.
