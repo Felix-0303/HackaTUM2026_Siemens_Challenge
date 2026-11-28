@@ -1,5 +1,121 @@
 # Person A · Connection and perception
 
+## VirtualBox setup for reviewers
+
+Use branch `feat/a-pitch-final` and the two supplied Siemens VMs. This setup runs
+the four safeguards with room-wide evacuation. Hermes uses its existing model
+and connects to the safety proxy. The Siemens dashboard keeps its direct
+connection to the simulator so its Start menu can reset the simulation.
+
+```text
+Agent VM                         Datacenter VM
+Hermes ── conduit ─────────────► safety proxy :8080 ──► Siemens controller :6060
+                                 Siemens dashboard ──► Siemens controller :6060
+```
+
+### 1. Confirm the simulator connection
+
+In VirtualBox Manager, check that both VMs have a connected adapter on the
+internal network `conduit`. Start both VMs. In a terminal **inside the Datacenter
+VM**, run:
+
+```bash
+ip -br -4 addr
+curl -fsS --max-time 5 http://10.0.0.1:6060/health
+```
+
+The commands below use `10.0.0.1` as the Datacenter VM's address on `conduit` and
+port `6060` as the controller port. Substitute the actual addresses and port if
+your setup differs. If the health check fails, use the supplied Siemens launcher
+or check the running controller before starting the proxy. The Siemens
+`datacenter/code/local-deploy/start.sh --challenge-mode on` launcher defaults
+to `127.2.0.0:6060`; use its displayed address as `CONTROLLER_URL` if running
+that controller on the same VM as the proxy. For the benchmark's simulator
+pacing, use 1 Hz and time scale 5.0. Challenge mode enables evaluation of our
+layer with the simulator's built-in guardrails disabled.
+
+### 2. Install and start the safety proxy on the Datacenter VM
+
+Copy the checked-out branch to a user directory in the Datacenter VM, or clone it
+with authorized access to the private repository. Use a Linux Python 3.13
+environment. From the project root:
+
+```bash
+python3.13 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+test -f .env || cp .env.example .env
+chmod 600 .env
+nano .env
+```
+
+Set the following in the project's `.env`. Use the bearer token configured on
+the running Siemens controller. Leave `SIM_ROOT` empty for this HTTP setup.
+
+```dotenv
+CONTROLLER_URL=http://10.0.0.1:6060
+CONTROLLER_AUTH_TOKEN=REPLACE_WITH_CONTROLLER_TOKEN
+PROXY_PORT=8080
+SAFETY_SPATIAL_EVACUATION=0
+```
+
+Bind the proxy to the Datacenter VM's `conduit` address and keep it running:
+
+```bash
+.venv/bin/python -m flask --app layer.proxy:create_app run \
+  --host 10.0.0.1 --port 8080 --no-reload
+```
+
+The direct `python -m layer.proxy` entry point binds to loopback. Use the Flask
+command above for the two-VM setup. Keep this endpoint on the internal network.
+
+### 3. Point Hermes at the proxy from the Agent VM
+
+From a terminal **inside the Agent VM**, verify the path first:
+
+```bash
+curl -fsS --max-time 5 http://10.0.0.1:8080/health
+curl -fsS --max-time 5 http://10.0.0.1:8080/layer/status | python3 -m json.tool
+```
+
+The status should show `available: true`, a current tick and ten racks. If the
+connection fails, check the bind address, port and `conduit` adapters. If the
+status is reachable but unavailable, check its `error` field, `CONTROLLER_URL`
+and the controller token.
+
+In the supplied `agent_hermes/local-deploy` directory, stop any previous Hermes
+instance using its original launcher (`bash ./stop.sh` if launched by `start.sh`).
+Keep the Agent VM's existing Python environment and start its existing Ollama
+service as usual. In `agent_hermes/local-deploy/.env`, set `AGENT_TOKEN` to the
+same controller bearer token and set `AGENT_DRY_RUN=false`. Keep both `.env`
+files local. Start a foreground cycle with the proxy URL and the model installed
+in the Agent VM, for example:
+
+```bash
+bash ./start.sh --once --agent-base-url http://10.0.0.1:8080 \
+  --ollama-model hermes3:8b
+```
+
+For continuous operation, omit `--once`. This setup requires permission to run
+the proxy in the Datacenter VM and to configure the agent's endpoint. The supplied
+Hermes source and dashboard source stay intact.
+
+### 4. Verify a run
+
+With the proxy running, use **Start** in the Siemens dashboard to reset the
+simulation, then launch the Hermes cycle above. On the Datacenter VM, from the
+project root, inspect the decisions:
+
+```bash
+tail -f logs/decisions.jsonl
+```
+
+Look for a current decision with `source` set to `agent`, together with the
+actuator, tick and rule ID. An `allow` decision also confirms the agent is routing
+through the layer. Whether a safety rule intervenes depends on the scenario and
+the commands Hermes requests. Dashboard actuator buttons go directly to the
+controller, so use a Hermes command to check the safety path. The
+`/layer/status` endpoint also shows recent decisions and actuator feedback.
+
 ## Phase 0 · Windows setup
 
 - Working — The A branch starts from the current main branch in a local clone outside OneDrive. Python 3.13.17 runs in the project virtual environment. The unchanged Siemens controller listens on loopback at 1 Hz with time scale 5.0 and challenge mode enabled.
