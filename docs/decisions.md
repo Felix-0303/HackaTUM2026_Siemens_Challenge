@@ -40,6 +40,11 @@ The pitch answers come from this table. Status: **fixed** (given or confirmed),
 | B-18 | Danger | The rack has a warning or fire, or any rack in the room is on fire | Fire spreads and blocks escape through neighbours | Same as bench/baseline.py; Controller `_rack_side_hazardous` | proposal |
 | B-19 | Level 1 alone | Measured: does not prevent a single fatality (8 of 120 as the agent alone) and lowers asset 94.4 -> 79.1 | Blocked gas on the first visit lets fires grow; deaths happen in racks the agent does not reach in time | `bench/run.py --variants agent,L1 --seeds 1-20`; trace normal seed 16: person from tick 70, warning 130, fire 160, death 169 | fixed |
 | A-1 | Controller HTTP timeout | 0.75 s | Bound a stalled upstream operation below the 1 Hz plant interval | Phase 3 timeout requirement and decision 8 | proposal |
+| A-2 | Presence threshold | Proximity >= 0.05 on either side | Match the scoring floor used to count a person | Scoring.py presence floor, decision 12 and B-4 | proposal |
+| A-3 | Presence hold | 30 ticks after the last good detection, up to 60 with degraded proximity | Cover flicker and short sensor outages without extending the latch indefinitely | B-5 and hold boundary tests | proposal |
+| A-4 | Hazard bands | Fire at temperature >= 60, smoke >= 5, or CO2 >= 2000; warning at temperature >= 40 | Match the temperature, smoke and CO2 bands already used by the reference and use the worse of top and bottom | B-6 and custom snapshot tests | proposal |
+| A-5 | Snapshot polling | 1 s cadence; use the controller clock tick to skip duplicate updates | Match the plant frequency and count hold time in plant ticks | Decision 8 and Siemens GET /simulation/clock | fixed |
+| A-6 | Rack sensor quality | All eight temperature, smoke, CO2 and proximity readings must be finite and good | Mark a rack uncertain when any input to its perception degrades; a stale positive hazard stays visible | Contract quality entry and custom stale/missing snapshot tests | proposal |
 
 ## Metrics we report
 
