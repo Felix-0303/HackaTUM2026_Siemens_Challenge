@@ -151,7 +151,7 @@ controller, so use a Hermes command to check the safety path. The
 ## Shared Windows demo on main
 
 - Start the original Siemens controller on loopback in Challenge Mode at 1 Hz and time scale 5.0. From the repository root with the project virtual environment active, run `python -m layer.proxy`. Hermes connects through `AGENT_BASE_URL=http://127.0.0.1:8080`. Use `GET /layer/status` for rack state and recent decisions.
-- On `main` at `20a10b1`, all 101 tests passed with `SIM_ROOT` set. The restarted proxy returned HTTP 200 for `/health` and showed all ten racks. In live `early_fire` with seed 1, the log recorded 18 `ACT-EVAC` commands and the first three observed Hermes commands. Two were forwarded and `R-SPRINKLER` blocked sprinkler activation while rack power was on.
+- On `main` at `ac4b11b`, all 101 tests passed with `SIM_ROOT` set. The restarted proxy returned HTTP 200 for `/health` and showed all ten racks. In live `early_fire` with seed 1, the log recorded 18 `ACT-EVAC` commands and the first three observed Hermes commands. Two were forwarded and `R-SPRINKLER` blocked sprinkler activation while rack power was on.
 - The 450-tick headless `early_fire` check compared `agent` and `L1+2+3` for seed 1 at time scale 5.0. Both CSV rows reported `perception=layer` and `presence_threshold=0.05`. The joint policy held seven commands, released six and sent 24 autonomous commands in this run.
 - Open work includes the multi-seed joint measurement and the optional 0.2 sensitivity comparison in B's benchmark.
 
@@ -209,7 +209,7 @@ Run the development benchmark with the Siemens simulator available through `SIM_
 
 Check that the CSV has 120 rows per variant across the six standard scenarios, with `perception=layer` and `presence_threshold=0.05` in both variants. The live demo and the headless run both use `RackPerception` and `SafetyPolicy` from the joint checkout. Seeds 101–120 are reserved for the final comparison.
 
-The Windows run at `20a10b1` completed 240 development episodes, with the same six scenarios and seeds 1–20 for each variant. All rows used the joint perception at 0.05.
+The Windows run at `ac4b11b` completed 240 development episodes, with the same six scenarios and seeds 1–20 for each variant. All rows used the joint perception at 0.05.
 
 | Variant | Runs with a fatality | Safety | Asset | Combined | Interventions per run |
 |---|---:|---:|---:|---:|---:|
@@ -254,7 +254,7 @@ In four delayed cases, the same scripted decision logic reached the endangered r
 
 ### Context for a new chat
 
-- Start from `main` (it contains commit `52d9f97`). Read `AGENTS.md`, `layer/contract.py`, and decision rows A-10 through A-14. Keep Siemens files outside Git and keep credentials in `.env`.
+- Start from `main` (it contains commit `9e5f60a`). Read `AGENTS.md`, `layer/contract.py`, and decision rows A-10 through A-14. Keep Siemens files outside Git and keep credentials in `.env`.
 - The project studies three failure modes. Premature action needs confirmed prerequisites, late action needs an explicit trigger, and an unsafe action needs monitoring during execution. Hermes retains the suppression decision.
 - The revised layer recorded 136 occupied rack-ticks of harmful gas exposure instead of 394 in 90 development cases, with 33.88 instead of 28.91 mean interventions and zero fatalities in both arms. The timing experiment asks whether waiting briefly in an ambiguous warning lets the agent act first while preserving that protection.
 - The grid compares 0, 1, 2, 4 and 8 simulated ticks across the same nine scenarios and ten matched seeds per scenario. Delay applies only to the layer's own evacuation commands when both sides have good measurements, exactly one side reports a modest warning, and no rack reports fire. A confirmed warning, a higher reading, poor data or fire removes eligibility. The current request validation, agent and sprinkler interlock run throughout.
