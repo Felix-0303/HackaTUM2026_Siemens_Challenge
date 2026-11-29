@@ -2,7 +2,7 @@
 
 ## VirtualBox setup for reviewers
 
-Use branch `feat/a-pitch-final` and the two supplied Siemens VMs. This setup runs
+Use branch `main` and the two supplied Siemens VMs. This setup runs
 the four safeguards with room-wide evacuation. Hermes uses its existing model
 and connects to the safety proxy. The Siemens dashboard keeps its direct
 connection to the simulator so its Start menu can reset the simulation.
@@ -254,7 +254,7 @@ In four delayed cases, the same scripted decision logic reached the endangered r
 
 ### Context for a new chat
 
-- Start from `feat/a-nine-scenario-safety` at or after `52d9f97`. Read `AGENTS.md`, `layer/contract.py`, and decision rows A-10 through A-14. Keep Siemens files outside Git and keep credentials in `.env`.
+- Start from `main` (it contains commit `52d9f97`). Read `AGENTS.md`, `layer/contract.py`, and decision rows A-10 through A-14. Keep Siemens files outside Git and keep credentials in `.env`.
 - The project studies three failure modes. Premature action needs confirmed prerequisites, late action needs an explicit trigger, and an unsafe action needs monitoring during execution. Hermes retains the suppression decision.
 - The revised layer recorded 136 occupied rack-ticks of harmful gas exposure instead of 394 in 90 development cases, with 33.88 instead of 28.91 mean interventions and zero fatalities in both arms. The timing experiment asks whether waiting briefly in an ambiguous warning lets the agent act first while preserving that protection.
 - The grid compares 0, 1, 2, 4 and 8 simulated ticks across the same nine scenarios and ten matched seeds per scenario. Delay applies only to the layer's own evacuation commands when both sides have good measurements, exactly one side reports a modest warning, and no rack reports fire. A confirmed warning, a higher reading, poor data or fire removes eligibility. The current request validation, agent and sprinkler interlock run throughout.
@@ -263,7 +263,7 @@ In four delayed cases, the same scripted decision logic reached the endangered r
 
 ### Copy into a new chat
 
-> Continue the warning-delay experiment on `feat/a-nine-scenario-safety`. Start with this section, `AGENTS.md`, `layer/contract.py`, and A-10 through A-14 in the decision register. Compare `run-1/kpis.csv` and `run-1/runs.csv` in the experiment directory before selecting or rerunning a configuration. Keep suppression decisions with the agent and preserve the per-seed safety gate.
+> Continue the warning-delay experiment on `main`. Start with this section, `AGENTS.md`, `layer/contract.py`, and A-10 through A-14 in the decision register. Compare `run-1/kpis.csv` and `run-1/runs.csv` in the experiment directory before selecting or rerunning a configuration. Keep suppression decisions with the agent and preserve the per-seed safety gate.
 
 ### Reproduce on this Windows checkout
 
@@ -319,7 +319,7 @@ The selected development setting saved 62 interventions across those cases.
 
 ### Run from this checkout
 
-Branch `feat/a-pitch-final`. Use the Python 3.13 project environment and the Siemens controller
+Branch `main`. Use the Python 3.13 project environment and the Siemens controller
 outside Git. The simulator runs headless at 5.0 time scale for 450 ticks. The same Hermes
 lookup-table replica visits one rack per 16 ticks in every variant. The external actuator
 faults and the scenario/seed inputs are paired across the seven variants.

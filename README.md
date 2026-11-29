@@ -5,10 +5,10 @@ the simulated datacenter controller. Hermes requests actuator changes. The proxy
 checks the current sensor and actuator state before forwarding, holding or
 blocking each command.
 
-Use the `feat/a-pitch-final` branch for the final submission. It runs all four
-safeguards with room-wide evacuation. The layer checks prerequisites before
-suppression, starts evacuation when people are in danger, blocks unsafe commands
-or stops unsafe sprinkler use, and checks whether actuators actually respond.
+The final submission runs all four safeguards with room-wide evacuation. The
+layer checks prerequisites before suppression, starts evacuation when people are
+in danger, blocks unsafe commands or stops unsafe sprinkler use, and checks
+whether actuators actually respond.
 
 ## Run locally on Windows
 
